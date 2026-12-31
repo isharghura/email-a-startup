@@ -97,6 +97,8 @@ export function fromHn(p: HnPost, month: string, ageMonths: number): Startup | n
   // Posts without the usual "Company | Role | Place" line can't be read reliably.
   if (!head.includes("|")) return null;
   const name = head.split("|")[0].replace(/\(.*$/, "").replace(/https?:\S+/, "").replace(/^\W+/, "").replace(/\s+is hiring.*$/i, "").replace(/[:\s-]+$/, "").slice(0, 60);
+  // A sentence in place of a name means the post doesn't follow the format.
+  if (name.length > 40 || /\b(backed by|is the|we are|we're)\b/i.test(name)) return null;
   const contact = contactIn(text);
   return {
     id: `hn-${p.id}`,

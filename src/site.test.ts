@@ -179,6 +179,10 @@ test("a name is cut loose from its headline", () => {
   assert.equal(fromHn({ id: 1, text: "Use This Code: | NYC" }, "December 2026", 0)!.name, "Use This Code");
 });
 
+test("a post that opens with a sentence is skipped", () => {
+  assert.equal(fromHn({ id: 1, text: "Backed by Sequoia Capital, Peregrine is the operational AI platform | SF" }, "December 2026", 0), null);
+});
+
 test("a follow-up names the job", () => {
   assert.ok(followUp({ company: "Pax", job: "Engineer", me: { name: "Sam" } }).includes("the Engineer role"));
 });
