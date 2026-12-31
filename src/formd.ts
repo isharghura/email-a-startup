@@ -63,7 +63,7 @@ export function raiseFrom(xml: string, f: Filing, filed: string): Raise | null {
     place,
     amount,
     date: /^\d{4}-\d\d-\d\d$/.test(sale) && sale <= filed ? sale : filed,
-    field: field === "Other" ? "" : field,
+    field: field.replace(/^Other ?/, ""),
     people,
     link: `https://www.sec.gov/Archives/${folder(f)}/`,
   };

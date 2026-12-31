@@ -15,6 +15,7 @@ const save = () => { try { localStorage.setItem("justraisin", JSON.stringify(sta
 
 let startups = [];
 let raises = [];
+let hasRaises = false;
 let tab = "matches";
 let shown = PAGE;
 let open = null;
@@ -126,6 +127,7 @@ function render() {
   $("n-raises").textContent = near.length || "";
   $("n-sent").textContent = sent.length || "";
   $("tab-raises").hidden = raises.length === 0;
+  $("sec").hidden = !hasRaises;
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
 
   const all = { matches: rows, raises: near, sent }[tab];
@@ -252,6 +254,7 @@ try {
   if (!res.ok) throw new Error(String(res.status));
   const data = await res.json();
   startups = [...data.yc, ...data.hn];
+  hasRaises = data.raises.length > 0;
   raises = joinRaises(startups, data.raises);
   if (data.updated) $("updated").textContent = `Updated ${day(data.updated)}.`;
   render();
