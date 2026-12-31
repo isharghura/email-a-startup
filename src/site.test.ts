@@ -6,7 +6,9 @@ import { joinRaises, match } from "../public/static/match.js";
 import { details, docxText } from "../public/static/resume.js";
 import { kindsOf, skillsIn } from "../public/static/skills.js";
 import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
-import { boardIn, fundedIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
+import { boardIn, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
+import { investorsIn } from "./investors.ts";
+import { aboutIn, iconsIn, imageType } from "./logos.ts";
 import { disallowed } from "./robots.ts";
 import { fromHn, siteIn } from "./sources.ts";
 
@@ -50,7 +52,7 @@ test("robots rules for everyone are kept, others are not", () => {
   assert.deepEqual(disallowed("User-agent: BadBot\nDisallow: /\n\nUser-agent: *\nDisallow: /admin\nDisallow: /tmp*"), ["/admin", "/tmp"]);
 });
 
-const startup = (id: string, over = {}) => ({ id, name: id, cities: ["sf"], skills: [], jobs: [], age: 3, team: 4, hiring: false, contact: null, visa: null, ...over });
+const startup = (id: string, over = {}) => ({ id, name: id, cities: ["sf"], skills: [], jobs: [], age: 3, team: 4, hiring: false, contact: null, investors: [], open: 0, visa: null, ...over });
 const want = { city: "sf", kind: "any", early: false, visa: false, skills: ["Evals"] };
 
 test("job posts count, not only the one-line description", () => {
@@ -193,4 +195,32 @@ test("a startup hiring somewhere we can't read stays, below real matches", () =>
 test("benefits in a job post aren't skills", () => {
   assert.deepEqual(job("Engineer", "u", "SF", "Python. Great healthcare and a quick recruiting process.").skills, ["Python"]);
   assert.deepEqual(job("Recruiting Lead", "u", "SF", "").skills, ["Recruiting"]);
+});
+
+test("investors are read only from sentences about backing", () => {
+  assert.deepEqual(investorsIn("We're backed by a16z, Sequoia and Index Ventures."), ["a16z", "Sequoia", "Index Ventures"]);
+  assert.deepEqual(investorsIn("We raised a $30M Series B led by Kleiner Perkins with Y Combinator."), ["Y Combinator", "Kleiner Perkins"]);
+  assert.deepEqual(investorsIn("You'll index documents and run the Benchmark suite. Our customers include Sequoia."), []);
+  assert.deepEqual(investorsIn("Supported by investors we admire, including Garry Tan (YC & Initialized) and a16z."), ["a16z"]);
+  assert.deepEqual(investorsIn("With $125M in funding from top investors (Redpoint, CRV). Backed by Khosla Ventures (Keith Rabois)."), ["Khosla Ventures", "Redpoint", "CRV"]);
+  assert.deepEqual(investorsIn("Backed by Accel. Our team is led by alumni of Benchmark."), ["Accel"]);
+});
+
+test("the investor filter keeps only startups that name one", () => {
+  const rows = match([startup("A", { skills: ["Evals"], investors: ["a16z"] }), startup("B", { skills: ["Evals"] })], { ...want, backer: "a16z" });
+  assert.deepEqual(rows.map((r) => r.startup.name), ["A"]);
+});
+
+test("a description is found in job posts when the site gives none", () => {
+  assert.equal(introIn("Beli", ["Beli is hiring a designer.", "About us\nBeli is a restaurant app that helps people track where they've been."]), "Beli is a restaurant app that helps people track where they've been.");
+  assert.equal(introIn("Beli", ["Beli is an equal opportunity employer."]), "");
+});
+
+test("a site's best icon is picked, and only real images are kept", () => {
+  const icons = iconsIn('<link rel="icon" href="/f.ico" sizes="32x32"><link rel="icon" type="image/svg+xml" href="/l.svg"><link rel="apple-touch-icon" href="/a.png"><link rel="mask-icon" href="/m.svg">', "https://x.com/home");
+  assert.deepEqual(icons.slice(0, 3), ["https://x.com/a.png", "https://x.com/l.svg", "https://x.com/f.ico"]);
+  assert.equal(imageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), "image/png");
+  assert.equal(imageType(Buffer.from("<svg xmlns='x'></svg>")), "image/svg+xml");
+  assert.equal(imageType(Buffer.from("<!DOCTYPE html><svg>")), null);
+  assert.equal(aboutIn(`<meta property="og:description" content="We make 'things'">`), "We make 'things'");
 });

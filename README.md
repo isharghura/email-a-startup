@@ -1,6 +1,6 @@
-# Founders Keepers
+# Reachlist
 
-https://founderskeepers.pages.dev
+https://reachlist-jobs.pages.dev
 
 Lists recently funded startups, ranks them against a resume, and drafts an email to the ones worth writing to.
 
@@ -12,10 +12,15 @@ Resumes are parsed in the browser and never uploaded. There are no accounts. Sav
 | --- | --- |
 | [yc-oss/api](https://github.com/yc-oss/api) | Active Y Combinator startups from the last 13 months |
 | Hacker News "Who is hiring" | The two most recent threads |
+| `data/startups.json` | About 130 venture-backed startups and the job board each one runs |
 | SEC Form D | Raises of $500K or more by companies under five years old, last four months |
 | Company careers pages, Ashby, Greenhouse, Lever | Open jobs |
 
-A GitHub Action collects these daily with `scripts/refresh.ts` and posts them to `/api/ingest`. Each source is stored as one row in D1.
+A GitHub Action collects these daily with `scripts/refresh.ts` and posts them to `/api/ingest`. Each source is stored as one row in D1, with logos in their own table.
+
+Investors are only shown when the company names them in its own job posts or careers page (`src/investors.ts`). Investor portfolio sites aren't read, since several forbid it. Logos are the icons from each company's own site.
+
+To add a startup, put its name, site and Ashby, Greenhouse or Lever board in `data/startups.json`. Check that the board belongs to the same company, since common names get reused.
 
 `robots.txt` is respected, and Y Combinator's job pages are linked but not read. Email addresses only come from job posts and careers pages. None are guessed.
 
@@ -41,7 +46,7 @@ npm run dev
 npm test
 ```
 
-`npm run refresh -- yc hn --out private/feeds` collects to files without sending anything.
+`npm run refresh -- yc vc hn --out private/feeds` collects to files without sending anything.
 
 `npm run deploy` tests, type-checks and deploys to Cloudflare Pages.
 

@@ -8,7 +8,7 @@ on:
       feed:
         description: Only this one
         type: choice
-        options: ["", yc, hn, raises]
+        options: ["", yc, vc, hn, raises]
       days:
         description: Days of SEC filings to read
         type: string
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        feed: ${{ fromJSON(inputs.feed && format('["{0}"]', inputs.feed) || '["yc","hn","raises"]') }}
+        feed: ${{ fromJSON(inputs.feed && format('["{0}"]', inputs.feed) || '["yc","vc","hn","raises"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -33,4 +33,4 @@ jobs:
           REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
           DAYS: ${{ inputs.days }}
-          SITE: https://founderskeepers.pages.dev
+          SITE: https://reachlist-jobs.pages.dev

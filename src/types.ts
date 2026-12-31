@@ -1,7 +1,7 @@
 export interface Startup {
   id: string;
   name: string;
-  source: "yc" | "hn";
+  source: "yc" | "hn" | "vc";
   /** Page where the startup describes itself or its jobs. */
   link: string;
   website: string;
@@ -48,7 +48,7 @@ export interface Job {
 export interface Listing {
   id: string;
   name: string;
-  source: "yc" | "hn";
+  source: "yc" | "hn" | "vc";
   link: string;
   website: string;
   what: string;
@@ -61,6 +61,11 @@ export interface Listing {
   funded: string | null;
   contact: string | null;
   visa: "no" | "yes" | null;
+  /** Investors named by the company itself. */
+  investors: string[];
+  /** Every open job, even ones cut from the list below. */
+  open: number;
+  logo: boolean;
   skills: string[];
   jobs: Job[];
 }

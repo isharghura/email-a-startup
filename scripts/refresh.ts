@@ -1,18 +1,20 @@
 // Collects everything the site shows and sends it there. GitHub runs this once a day.
-//   node --experimental-strip-types scripts/refresh.ts [yc] [hn] [raises] [--out folder]
+//   node --experimental-strip-types scripts/refresh.ts [yc] [vc] [hn] [raises] [--out folder]
 // DAYS sets how far back to read SEC filings.
 // With --out it writes files and sends nothing.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { filingsIn, raiseFrom, xmlUrl } from "../src/formd.ts";
-import { type Board, boardIn, boardUrl, fundedIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "../src/jobs.ts";
+import { type Board, boardIn, boardPage, boardUrl, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "../src/jobs.ts";
+import { investorsIn } from "../src/investors.ts";
+import { aboutIn, iconsIn, imageType } from "../src/logos.ts";
 import { disallowed } from "../src/robots.ts";
 import { fromHn, fromYc, plain, type HnPost, type YcCompany } from "../src/sources.ts";
 import type { Job, Listing, Raise, Startup } from "../src/types.ts";
 import { CITIES } from "../public/static/cities.js";
 import { skillsIn } from "../public/static/skills.js";
 
-const SITE = process.env.SITE ?? "https://founderskeepers.pages.dev";
-const UA = `founderskeepers/1.0 (+${SITE})`;
+const SITE = process.env.SITE ?? "https://reachlist-jobs.pages.dev";
+const UA = `reachlist/1.0 (+${SITE})`;
 const MAX_AGE_MONTHS = 13;
 const RAISE_DAYS = 120;
 const now = new Date();
@@ -20,17 +22,24 @@ const now = new Date();
 const args = process.argv.slice(2);
 const outAt = args.indexOf("--out");
 const out = outAt >= 0 ? args.splice(outAt, 2)[1] : null;
-const wanted = args.length ? args : ["yc", "hn", "raises"];
+const wanted = args.length ? args : ["yc", "vc", "hn", "raises"];
 
-async function json<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  return res.json() as Promise<T>;
+async function json<T>(url: string, tries = 3): Promise<T> {
+  try {
+    const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+    return await res.json() as T;
+  } catch (e) {
+    // A missing board won't appear by asking again. A dropped connection might.
+    if (tries <= 1 || / answered 4/.test((e as Error).message)) throw e;
+    await new Promise((r) => setTimeout(r, 2_000));
+    return json<T>(url, tries - 1);
+  }
 }
 
 async function page(url: string): Promise<{ url: string; html: string } | null> {
   try {
-    const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(6_000) });
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text")) return null;
     return { url: res.url, html: (await res.text()).slice(0, 600_000) };
   } catch {
@@ -45,46 +54,71 @@ async function each<T>(items: T[], at: number, run: (item: T) => Promise<void>) 
   }));
 }
 
-/** What a startup's own site says about its jobs: a public job board, or a careers page. */
-async function ownSite(website: string): Promise<{ jobs: Job[]; careers: string }> {
-  const none = { jobs: [], careers: "" };
+type Found = ReturnType<typeof job>;
+interface Own { jobs: Found[]; careers: string; about: string; logo: boolean }
+interface Logo { id: string; type: string; data: string }
+const logos: Logo[] = [];
+
+/** Keeps the first of a site's icons that turns out to be a real image of a sensible size. */
+async function keepLogo(id: string, urls: string[]): Promise<boolean> {
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(4_000) });
+      const bytes = res.ok ? new Uint8Array(await res.arrayBuffer()) : new Uint8Array();
+      const type = imageType(bytes);
+      if (!type || bytes.length < 150 || bytes.length > 100_000) continue;
+      logos.push({ id, type, data: Buffer.from(bytes).toString("base64") });
+      return true;
+    } catch { /* The next one may work. */ }
+  }
+  return false;
+}
+
+/** What a startup's own site says: its logo, its description, and jobs from a job board or careers page. */
+async function ownSite(id: string, website: string, known: Board | null = null): Promise<Own> {
+  const own: Own = { jobs: known ? await fromBoard(known) : [], careers: "", about: "", logo: false };
   let origin: string;
-  try { origin = new URL(website).origin; } catch { return none; }
+  try { origin = new URL(website).origin; } catch { return own; }
   const robots = await page(`${origin}/robots.txt`);
   const no = robots && !/<html/i.test(robots.html) ? disallowed(robots.html) : [];
   const allowed = (u: string) => new URL(u).origin !== origin || !no.some((p) => new URL(u).pathname.startsWith(p));
-  if (!allowed(website)) return none;
+  if (!allowed(website)) return own;
   const home = await page(website);
-  if (!home) return none;
+  own.logo = await keepLogo(id, (home ? iconsIn(home.html, home.url) : [`${origin}/apple-touch-icon.png`, `${origin}/favicon.ico`]).filter(allowed));
+  if (!home) return own;
+  own.about = plain(aboutIn(home.html));
+  if (known) return own;
   let board = boardIn(home.html);
-  let careers = "";
   let careersPage: { url: string; html: string } | null = null;
   if (!board) {
     const link = [...home.html.matchAll(/href=["']([^"'#]+)["']/gi)]
       .map((m) => { try { return new URL(m[1].replace(/&amp;/g, "&"), home.url); } catch { return null; } })
       .find((u) => u && /^https?:$/.test(u.protocol) && u.host.replace(/^www\./, "") === new URL(home.url).host.replace(/^www\./, "") && /career|jobs|join|hiring/i.test(u.pathname));
-    const p = link && allowed(link.href) ? await page(link.href) : null;
-    if (p) {
-      board = boardIn(p.html);
-      careersPage = p;
-      careers = readable(p.html);
+    careersPage = link && allowed(link.href) ? await page(link.href) : null;
+    if (careersPage) {
+      board = boardIn(careersPage.html);
+      own.careers = readable(careersPage.html);
     }
   }
-  if (board) return { jobs: await fromBoard(board), careers };
-  const jobs: Job[] = [];
-  await each(careersPage ? jobLinks(careersPage.html, careersPage.url).filter((l) => allowed(l.url)) : [], 3, async (l) => {
-    const p = await page(l.url);
-    const text = p ? readable(p.html) : "";
-    // Their own pages have no field for the place, so it's read from the top of the job page.
-    const place = CITIES.filter((c) => c.re.test(text.slice(0, 600))).map((c) => c.label).join("; ");
-    jobs.push(job(l.title, l.url, place, text));
-  });
-  return { jobs, careers };
+  if (board) own.jobs = await fromBoard(board);
+  else {
+    await each(careersPage ? jobLinks(careersPage.html, careersPage.url).filter((l) => allowed(l.url)) : [], 3, async (l) => {
+      const p = await page(l.url);
+      const text = p ? readable(p.html) : "";
+      // Their own pages have no field for the place, so it's read from the top of the job page.
+      const place = CITIES.filter((c) => c.re.test(text.slice(0, 600))).map((c) => c.label).join("; ");
+      own.jobs.push(job(l.title, l.url, place, text));
+    });
+  }
+  return own;
 }
 
 const readable = (html: string) => plain(html.replace(/<(script|style|svg|noscript|nav|footer)\b[\s\S]*?<\/\1>/gi, " ")).replace(/\s+/g, " ").slice(0, 20_000);
 
-async function fromBoard(board: Board): Promise<Job[]> {
+const NO_BOARD: Board = { host: "ashby", slug: "" };
+
+async function fromBoard(board: Board): Promise<Found[]> {
+  if (!board.slug) return [];
   try { return jobsFrom(board.host, await json(boardUrl(board))); } catch { return []; }
 }
 
@@ -104,22 +138,45 @@ const short = (s: string) => {
 const pitch = (text: string) =>
   text.split("\n").slice(1).map((l) => l.trim()).find((l) => l.length > 50 && !/^(https?:|apply|location|email|about the role)/i.test(l)) ?? "";
 
-const listing = (s: Startup, what: string, jobs: Job[], extra: string, contact: string | null): Listing => ({
-  id: s.id, name: s.name, source: s.source, link: s.link, website: s.website,
-  what: short(what), cities: s.cities, when: s.when, age: s.ageMonths, team: s.teamSize,
-  hiring: s.hiring || jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : null, contact,
-  visa: visaIn(`${s.source === "hn" ? s.text : ""}\n${extra}`), skills: skillsIn(s.text), jobs: jobs.slice(0, 25),
-});
+/** The jobs most people can use come first, since only some are kept: a listed city, then not senior. */
+const trim = (jobs: Found[]) => [...jobs].sort((a, b) => Number(b.cities.length > 0) - Number(a.cities.length > 0) || Number(a.senior) - Number(b.senior)).slice(0, 30);
+
+const listing = (s: Startup, what: string, own: Own, contact: string | null): Listing => {
+  const said = `${s.source === "hn" ? s.text : ""}\n${own.careers}`;
+  return {
+    id: s.id, name: s.name, source: s.source, link: s.link, website: s.website,
+    what: short(what), cities: s.cities, when: s.when, age: s.ageMonths, team: s.teamSize,
+    hiring: s.hiring || own.jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : null, contact,
+    investors: [...new Set([...(s.source === "yc" ? ["Y Combinator"] : []), ...investorsIn(said), ...own.jobs.flatMap((j) => j.investors)])],
+    open: own.jobs.length, logo: own.logo, visa: visaIn(said), skills: skillsIn(s.text),
+    jobs: trim(own.jobs).map(({ investors, text, ...j }) => j as Job),
+  };
+};
 
 async function yc(): Promise<Listing[]> {
   const all = (await json<YcCompany[]>("https://yc-oss.github.io/api/companies/all.json")).filter((c) => c.status === "Active");
   const picked = all.map((c) => ({ c, s: fromYc(c, now) })).filter(({ s }) => s.ageMonths <= MAX_AGE_MONTHS && s.cities.length > 0);
   const rows: Listing[] = [];
   await each(picked, 40, async ({ c, s }) => {
-    const own = await ownSite(s.website);
-    rows.push(listing(s, c.one_liner || c.long_description, own.jobs, own.careers, inboxIn(own.careers, s.website)));
+    const own = await ownSite(s.id, s.website);
+    rows.push(listing(s, c.one_liner || c.long_description, own, inboxIn(own.careers, s.website)));
   });
-  console.log(`yc: ${rows.length} startups, ${rows.filter((r) => r.jobs.length).length} with jobs we can read, ${rows.filter((r) => r.contact).length} with an inbox`);
+  return rows;
+}
+
+/** Startups from data/startups.json, each with the job board it runs itself. */
+async function vc(): Promise<Listing[]> {
+  const list = JSON.parse(await readFile(new URL("../data/startups.json", import.meta.url), "utf8")) as { name: string; site: string; board: string }[];
+  const rows: Listing[] = [];
+  await each(list, 20, async ({ name, site, board }) => {
+    const [host, slug] = board.split(":") as [Board["host"], string];
+    const id = `vc-${slug.toLowerCase()}`;
+    const own = await ownSite(id, site, { host, slug });
+    const cities = [...new Set(own.jobs.flatMap((j) => j.cities))];
+    if (own.jobs.length === 0 || cities.length === 0) return;
+    own.about ||= introIn(name, own.jobs.map((j) => j.text));
+    rows.push(listing({ id, name, source: "vc", link: boardPage({ host, slug }), website: site, text: own.about, cities, when: "", ageMonths: 0, teamSize: null, hiring: true, contact: null }, own.about, own, null));
+  });
   return rows;
 }
 
@@ -137,14 +194,15 @@ async function hn(): Promise<Listing[]> {
       seen.add(key);
       return [s];
     });
-    await each(posts, 12, async (s) => {
+    await each(posts, 20, async (s) => {
       // Many posts name no roles and point to a job board instead.
       const inPost = jobsInPost(s.text, s.link);
       const board = inPost.length ? null : boardIn(s.text);
-      rows.push(listing(s, pitch(s.text), board ? await fromBoard(board) : inPost, "", s.contact));
+      // Only the logo is wanted from their site. The post already says the rest.
+      const { logo } = s.website ? await ownSite(s.id, new URL(s.website).origin, NO_BOARD) : { logo: false };
+      rows.push(listing(s, pitch(s.text), { jobs: board ? await fromBoard(board) : inPost, careers: "", about: "", logo }, s.contact));
     });
   }
-  console.log(`hn: ${rows.length} posts`);
   return rows;
 }
 
@@ -153,7 +211,7 @@ async function raises(): Promise<Raise[] | null> {
   const contact = process.env.SEC_CONTACT;
   if (!contact) { console.log("raises: skipped, SEC_CONTACT isn't set"); return null; }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim())) throw new Error("SEC_CONTACT isn't an email address, so nothing was asked of the SEC");
-  const headers = { "user-agent": `Founders Keepers ${contact.trim()}` };
+  const headers = { "user-agent": `Reachlist ${contact.trim()}` };
   let next = 0;
   // The SEC allows 10 a second. This stays at 7.
   const sec = async (url: string) => {
@@ -192,22 +250,27 @@ async function raises(): Promise<Raise[] | null> {
   return [...kept.values()];
 }
 
-const LEAST: Record<string, number> = { yc: 300, hn: 20, raises: 0 };
+const LEAST: Record<string, number> = { yc: 300, vc: 60, hn: 20, raises: 0 };
 let bad = false;
-await Promise.all(Object.entries({ yc, hn, raises }).filter(([name]) => wanted.includes(name)).map(async ([name, run]) => {
+const send = (feed: string, data: unknown) => fetch(`${SITE}/api/ingest?feed=${feed}`, {
+  method: "POST", body: JSON.stringify(data),
+  headers: { "content-type": "application/json", authorization: `Bearer ${process.env.REFRESH_SECRET}` },
+});
+await Promise.all(Object.entries({ yc, vc, hn, raises }).filter(([name]) => wanted.includes(name)).map(async ([name, run]) => {
   try {
     const rows = await run();
     if (!rows) return;
     // A half-empty answer means a source changed or broke, so the site keeps yesterday's.
+    if (name !== "raises") {
+      const l = rows as Listing[];
+      console.log(`${name}: ${l.length} startups, ${l.filter((r) => r.jobs.length).length} with jobs, ${l.filter((r) => r.contact).length} with an address, ${l.filter((r) => r.logo).length} with a logo, ${l.filter((r) => r.investors.length).length} with an investor`);
+    }
     if (rows.length < LEAST[name]) throw new Error(`only ${rows.length} found`);
     if (out) {
       await mkdir(out, { recursive: true });
       await writeFile(`${out}/${name}.json`, JSON.stringify(rows));
     } else {
-      const res = await fetch(`${SITE}/api/ingest?feed=${name}`, {
-        method: "POST", body: JSON.stringify(rows),
-        headers: { "content-type": "application/json", authorization: `Bearer ${process.env.REFRESH_SECRET}` },
-      });
+      const res = await send(name, rows);
       if (!res.ok) throw new Error(`the site answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
       console.log(`${name}: sent`);
     }
@@ -216,4 +279,16 @@ await Promise.all(Object.entries({ yc, hn, raises }).filter(([name]) => wanted.i
     console.error(`${name}: ${(e as Error).message}`);
   }
 }));
+const file = async (name: string, data: unknown) => { await mkdir(out!, { recursive: true }); await writeFile(`${out}/${name}.json`, JSON.stringify(data)); };
+if (out && logos.length) await file(`logos-${wanted.join("-")}`, logos);
+for (let batch: Logo[] = [], size = 0, i = 0; !out && i < logos.length; i++) {
+  batch.push(logos[i]);
+  size += logos[i].data.length;
+  // The database takes at most 2 MB at once.
+  if (size < 700_000 && i < logos.length - 1) continue;
+  const res = await send("logos", batch);
+  if (!res.ok) { bad = true; console.error(`logos: the site answered ${res.status}`); }
+  batch = []; size = 0;
+}
+if (logos.length) console.log(`logos: ${logos.length}`);
 if (bad) process.exitCode = 1;

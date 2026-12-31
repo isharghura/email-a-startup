@@ -33,6 +33,7 @@ export function match(startups, want) {
   const rows = [];
   for (const s of startups) {
     if (want.city !== "any" && !s.cities.includes(want.city)) continue;
+    if (want.backer && want.backer !== "any" && !s.investors.includes(want.backer)) continue;
     if (want.visa && s.visa === "no") continue;
     const jobs = openJobs(s, want)
       .map((j) => ({ ...j, shared: rarest(j.skills.filter((k) => mine.has(k)), w) }))
@@ -49,7 +50,9 @@ export function match(startups, want) {
     if (want.early && jobs.some((j) => j.early)) score += 2;
     if (s.contact) score += 0.5;
     if (s.team && s.team <= 20) score += 1;
-    if (s.raised || s.funded || s.source === "yc") score += 1.5;
+    // The more openings there are, the bigger the company and the less one email counts.
+    if (s.open > 10) score -= Math.min(6, Math.log2(s.open / 10) * 1.5);
+    if (s.raised || s.funded || s.investors?.length) score += 1.5;
     score += Math.max(0, 1.5 - s.age / 8);
     rows.push({ startup: s, jobs, shared, fit, score });
   }

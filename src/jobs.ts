@@ -1,5 +1,6 @@
 import { citiesIn } from "../public/static/cities.js";
 import { EARLY, SENIOR, kindsOf, skillsIn } from "../public/static/skills.js";
+import { investorsIn } from "./investors.ts";
 import { blockedForVisa } from "./rank.ts";
 import { plain } from "./sources.ts";
 import type { Job } from "./types.ts";
@@ -17,6 +18,9 @@ export function boardIn(html: string): Board | null {
     ?? find("greenhouse", /(?:job-)?boards(?:\.eu)?\.greenhouse\.io\/([\w-]+)/i)
     ?? find("lever", /jobs\.lever\.co\/([\w.-]+)/i);
 }
+
+/** The same board as a page for people. */
+export const boardPage = (b: Board) => ({ ashby: "https://jobs.ashbyhq.com/", greenhouse: "https://job-boards.greenhouse.io/", lever: "https://jobs.lever.co/" })[b.host] + b.slug;
 
 export const boardUrl = (b: Board) => ({
   ashby: `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(b.slug)}`,
@@ -37,7 +41,8 @@ function jobSkills(title: string, text: string): string[] {
   return skillsIn(`${title}\n${text}`).filter((k) => !PASSING.has(k) || inTitle.has(k));
 }
 
-export function job(title: string, url: string, place: string, text: string): Job {
+/** A job, with the investors its post names. The site shows those once, on the company. */
+export function job(title: string, url: string, place: string, text: string): Job & { investors: string[]; text: string } {
   const where = place || title;
   return {
     title: title.trim().slice(0, 90),
@@ -49,10 +54,12 @@ export function job(title: string, url: string, place: string, text: string): Jo
     early: EARLY.test(title) || /\bnew grads?\b|\brecent grad/i.test(text),
     senior: SENIOR.test(title),
     visa: visaIn(text),
+    investors: investorsIn(text),
+    text,
   };
 }
 
-export function jobsFrom(host: Board["host"], data: any): Job[] {
+export function jobsFrom(host: Board["host"], data: any): ReturnType<typeof job>[] {
   if (host === "ashby") {
     return (data.jobs ?? []).filter((j: any) => j.isListed !== false).map((j: any) =>
       job(j.title, j.jobUrl, [j.location, ...(j.secondaryLocations ?? []).map((l: any) => l.location), j.isRemote ? "Remote" : ""].filter(Boolean).join("; "), j.descriptionPlain ?? ""));
@@ -69,7 +76,7 @@ export function jobsFrom(host: Board["host"], data: any): Job[] {
 const ROLE = /engineer|developer|staff|scientist|researcher|designer|product|sales|growth|marketing|operations|founding|intern|manager|analyst/i;
 
 /** The roles in a Hacker News post's first line: "Company | Role, Role | Place | Full-time". */
-export function jobsInPost(text: string, link: string): Job[] {
+export function jobsInPost(text: string, link: string): ReturnType<typeof job>[] {
   const parts = text.split("\n")[0].split("|").slice(1).map((p) => p.trim());
   const cities = parts.filter((p) => citiesIn(p).length > 0 && !ROLE.test(p)).join("; ");
   return parts.filter((p) => ROLE.test(p) && p.length < 160)
@@ -92,6 +99,16 @@ export function jobLinks(html: string, careersUrl: string): { title: string; url
     if (title.length > 3 && title.length < 90 && !out.has(u.href)) out.set(u.href, title);
   }
   return [...out].slice(0, 8).map(([url, title]) => ({ title, url }));
+}
+
+/** "Acme is a ..." from a company's job posts, for sites that won't describe themselves to a script. */
+export function introIn(name: string, texts: string[]): string {
+  const safe = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?:^|[\\n.!?]\\s*)(${safe}(?:'s mission)? (?:is|are|builds|makes|helps|gives|lets) [^\\n]{30,400}?[.!](?=\\s|$))`, "gm");
+  for (const t of texts) {
+    for (const [, line] of t.matchAll(re)) if (!/\b(hiring|seeking|looking for|equal|employer|committed|responsible|opportunity|growing)\b/i.test(line)) return line;
+  }
+  return "";
 }
 
 /** How a post says it's funded: "Series A", "Seed", "YC S25". */
