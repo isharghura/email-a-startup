@@ -13,7 +13,7 @@ const view = document.getElementById("view");
 const nav = document.getElementById("nav");
 
 // Everything about the person stays in this one entry on their own device.
-const KEY = "reachlist";
+const KEY = "emailastartup";
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } })();
 const state = { city: "any", kind: "any", backer: "any", early: false, visa: false, skills: [], off: [], me: {}, proud: "", sent: {}, saved: {}, hidden: {}, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* Private windows can refuse. */ } };
@@ -206,7 +206,7 @@ function home() {
   draw();
   return [
     el("header", {}, el("img", { src: "/favicon.svg", alt: "", width: 44, height: 44 }),
-      el("div", {}, el("h1", { tabindex: -1 }, "Reachlist"), el("p", {}, "Funded startups that fit your resume, and a way to reach them."))),
+      el("div", {}, el("h1", { tabindex: -1 }, "Email a Startup"), el("p", {}, "Find funded startups that fit your resume and draft an email. You send it yourself."))),
     el("div", { class: "filters" }, filters(redraw), cv),
     panel, results];
 }

@@ -1,6 +1,6 @@
-# Reachlist
+# Email a Startup
 
-https://reachlist-jobs.pages.dev
+https://emailastartup.pages.dev
 
 Lists recently funded startups, ranks them against a resume, and drafts an email to the ones worth writing to.
 

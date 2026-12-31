@@ -33,4 +33,4 @@ jobs:
           REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
           DAYS: ${{ inputs.days }}
-          SITE: https://reachlist-jobs.pages.dev
+          SITE: https://emailastartup.pages.dev

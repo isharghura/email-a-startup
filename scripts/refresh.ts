@@ -13,8 +13,8 @@ import type { Job, Listing, Raise, Startup } from "../src/types.ts";
 import { CITIES } from "../public/static/cities.js";
 import { skillsIn } from "../public/static/skills.js";
 
-const SITE = process.env.SITE ?? "https://reachlist-jobs.pages.dev";
-const UA = `reachlist/1.0 (+${SITE})`;
+const SITE = process.env.SITE ?? "https://emailastartup.pages.dev";
+const UA = `email-a-startup/1.0 (+${SITE})`;
 const MAX_AGE_MONTHS = 13;
 const RAISE_DAYS = 120;
 const now = new Date();
@@ -211,7 +211,7 @@ async function raises(): Promise<Raise[] | null> {
   const contact = process.env.SEC_CONTACT;
   if (!contact) { console.log("raises: skipped, SEC_CONTACT isn't set"); return null; }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim())) throw new Error("SEC_CONTACT isn't an email address, so nothing was asked of the SEC");
-  const headers = { "user-agent": `Reachlist ${contact.trim()}` };
+  const headers = { "user-agent": `Email a Startup ${contact.trim()}` };
   let next = 0;
   // The SEC allows 10 a second. This stays at 7.
   const sec = async (url: string) => {
