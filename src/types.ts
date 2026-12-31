@@ -1,0 +1,78 @@
+export interface Startup {
+  id: string;
+  name: string;
+  source: "yc" | "hn";
+  /** Page where the startup describes itself or its jobs. */
+  link: string;
+  website: string;
+  text: string;
+  cities: City[];
+  /** YC batch, or the month of the Hacker News thread. */
+  when: string;
+  /** Months since the batch or thread, for ranking newer ones higher. */
+  ageMonths: number;
+  teamSize: number | null;
+  hiring: boolean;
+  /** Address the company itself put in its job post. Never guessed. */
+  contact: string | null;
+}
+
+export type City = string;
+
+/** One thing the person can do, and the words startups use for it. */
+export interface Skill {
+  label: string;
+  weight: number;
+  terms: string[];
+}
+
+export interface Ranked {
+  startup: Startup;
+  score: number;
+  matched: string[];
+}
+
+/** What the public page gets. Job text is read for skills, then dropped. */
+export interface Job {
+  title: string;
+  url: string;
+  place: string;
+  cities: City[];
+  kinds: string[];
+  skills: string[];
+  early: boolean;
+  senior: boolean;
+  visa: "no" | "yes" | null;
+}
+
+export interface Listing {
+  id: string;
+  name: string;
+  source: "yc" | "hn";
+  link: string;
+  website: string;
+  what: string;
+  cities: City[];
+  when: string;
+  age: number;
+  team: number | null;
+  hiring: boolean;
+  /** What a Hacker News post says about its funding, such as "Series A". */
+  funded: string | null;
+  contact: string | null;
+  visa: "no" | "yes" | null;
+  skills: string[];
+  jobs: Job[];
+}
+
+export interface Raise {
+  id: string;
+  name: string;
+  cities: City[];
+  place: string;
+  amount: number;
+  date: string;
+  field: string;
+  people: string[];
+  link: string;
+}

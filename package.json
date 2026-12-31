@@ -1,0 +1,24 @@
+{
+  "name": "justraisin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vendor": "mkdir -p public/vendor && cp node_modules/pdfjs-dist/legacy/build/pdf.min.mjs node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs public/vendor/",
+    "dev": "npm run vendor && wrangler pages dev",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types src/*.test.ts",
+    "refresh": "node --experimental-strip-types scripts/refresh.ts",
+    "deploy": "npm test && npm run typecheck && npm run vendor && wrangler pages deploy --branch main",
+    "collect": "node --experimental-strip-types scripts/collect.ts",
+    "rank": "node --experimental-strip-types scripts/rank.ts"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

@@ -1,0 +1,27 @@
+name: Refresh startups
+
+on:
+  schedule:
+    - cron: "23 10 * * *"
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        feed: [yc, hn, raises]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --experimental-strip-types scripts/refresh.ts ${{ matrix.feed }}
+        env:
+          REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          SITE: https://justraisin.pages.dev

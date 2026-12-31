@@ -1,0 +1,5 @@
+node_modules/
+private/
+public/vendor/
+.dev.vars*
+.wrangler/

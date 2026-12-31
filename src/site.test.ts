@@ -1,0 +1,180 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { deflateRawSync } from "node:zlib";
+import { draft, gmailLink, unfinished, words } from "../public/static/draft.js";
+import { joinRaises, match } from "../public/static/match.js";
+import { details, docxText } from "../public/static/resume.js";
+import { kindsOf, skillsIn } from "../public/static/skills.js";
+import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
+import { boardIn, fundedIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
+import { disallowed } from "./robots.ts";
+import { fromHn } from "./sources.ts";
+
+test("everyday words aren't read as skills", () => {
+  assert.deepEqual(skillsIn("We go fast, react to feedback, excel at unity of purpose and swift delivery. Rust-free, no sparks."), ["Rust"]);
+  assert.deepEqual(skillsIn("Python, Go, React.js, C++ and Node"), ["Python", "Go", "C++", "React", "Node.js"]);
+  assert.deepEqual(skillsIn("JavaScript only"), ["JavaScript"]);
+});
+
+test("job boards are found from links, and never guessed", () => {
+  assert.deepEqual(boardIn('<a href="https://jobs.ashbyhq.com/hopper-inference/123">'), { host: "ashby", slug: "hopper-inference" });
+  assert.deepEqual(boardIn('<script src="https://boards.greenhouse.io/embed/job_board/js?for=baton">'), { host: "greenhouse", slug: "baton" });
+  assert.deepEqual(boardIn('<a href="http://job-boards.greenhouse.io/baton/jobs/52">'), { host: "greenhouse", slug: "baton" });
+  assert.deepEqual(boardIn('<a href="https://jobs.lever.co/acme">'), { host: "lever", slug: "acme" });
+  assert.equal(boardIn("<a href='/careers'>"), null);
+});
+
+test("jobs are read from each board's own format", () => {
+  const [a] = jobsFrom("ashby", { jobs: [{ title: "Engineer", jobUrl: "https://a", location: "SF", descriptionPlain: "Python. We sponsor visas.", isListed: true }, { title: "Hidden", isListed: false }] });
+  assert.deepEqual([a.cities, a.skills, a.visa, a.kinds], [["sf"], ["Python"], "yes", ["eng"]]);
+  const [g] = jobsFrom("greenhouse", { jobs: [{ title: "Senior Designer", absolute_url: "https://g", location: { name: "NYC" }, content: "&lt;p&gt;Figma &amp;amp; UX&lt;/p&gt;" }] });
+  assert.deepEqual([g.senior, g.skills, g.cities], [true, ["Figma", "Product design"], ["nyc"]]);
+  const [l] = jobsFrom("lever", [{ text: "Data Analyst", hostedUrl: "https://l", categories: { location: "Austin, TX" }, descriptionPlain: "SQL", lists: [{ text: "You", content: "<li>Python</li>" }] }]);
+  assert.deepEqual([l.cities, l.skills], [["aus"], ["Python", "SQL"]]);
+});
+
+test("roles come out of a Hacker News post's first line", () => {
+  const jobs = jobsInPost("Acme | Founding Engineer, Designer (web, print) | San Francisco | Full-time\nWe use Rust.", "https://x");
+  assert.deepEqual(jobs.map((j) => j.title), ["Founding Engineer", "Designer (web, print)"]);
+  assert.deepEqual(jobs[0].cities, ["sf"]);
+});
+
+test("visa lines are told apart", () => {
+  assert.equal(visaIn("We are happy to sponsor visas"), "yes");
+  assert.equal(visaIn("We do not sponsor visas"), "no");
+  assert.equal(visaIn("Visa sponsorship is not available"), "no");
+  assert.equal(visaIn("Series A, sponsored by nobody"), null);
+});
+
+test("robots rules for everyone are kept, others are not", () => {
+  assert.deepEqual(disallowed("User-agent: BadBot\nDisallow: /\n\nUser-agent: *\nDisallow: /admin\nDisallow: /tmp*"), ["/admin", "/tmp"]);
+});
+
+const startup = (id: string, over = {}) => ({ id, name: id, cities: ["sf"], skills: [], jobs: [], age: 3, team: 4, hiring: false, contact: null, visa: null, ...over });
+const want = { city: "sf", kind: "any", early: false, visa: false, skills: ["Evals"] };
+
+test("job posts count, not only the one-line description", () => {
+  const pax = startup("Pax", { jobs: [job("Engineer", "u", "San Francisco", "You'll own evals and LLM reliability")] });
+  assert.deepEqual(match([startup("Other"), pax], want).map((r) => r.startup.name), ["Pax"]);
+});
+
+test("a job abroad doesn't make a San Francisco startup a match", () => {
+  const abroad = startup("Abroad", { skills: ["Evals"], jobs: [job("Growth Lead", "u", "Bengaluru, India", "evals")] });
+  const [row] = match([abroad], want);
+  assert.equal(row.jobs.length, 0);
+  assert.equal(match([abroad], { ...want, kind: "eng" }).length, 0);
+});
+
+test("the visa and senior switches hide what they say", () => {
+  const s = startup("S", { skills: ["Evals"], jobs: [job("Senior Engineer", "a", "SF", "evals"), job("Engineer", "b", "SF", "evals. No visa sponsorship.")] });
+  assert.deepEqual(match([s], { ...want, early: true })[0].jobs.map((j) => j.title), ["Engineer"]);
+  assert.deepEqual(match([s], { ...want, visa: true })[0].jobs.map((j) => j.title), ["Senior Engineer"]);
+  assert.equal(match([{ ...s, visa: "no" }], { ...want, visa: true }).length, 0);
+});
+
+test("drafts keep blanks visible until they're filled in", () => {
+  const base = { company: "Pax & Co", job: { title: "Engineer" }, shared: ["Evals", "Python"] };
+  const empty = draft({ ...base, me: {} });
+  assert.equal(unfinished(empty.body), true);
+  const full = draft({ ...base, me: { why: "I lost a war in your game", who: "I'm a student", proud: "I built a chess coach", name: "Sam", link: "https://sam.dev" } });
+  assert.equal(unfinished(full.body), false);
+  assert.ok(full.body.includes("Evals and Python, and I've worked with both.") && words(full.body) < 120);
+  const url = new URL(gmailLink("jobs@pax.com", full.subject, full.body));
+  assert.deepEqual([url.searchParams.get("to"), url.searchParams.get("su"), url.searchParams.get("body")], ["jobs@pax.com", "Engineer at Pax & Co", full.body]);
+});
+
+const FORM = (over: Record<string, string> = {}) => {
+  const v = { amendment: "false", type: "Corporation", field: "Other Technology", sold: "2500000", city: "SAN FRANCISCO", young: "<withinFiveYears>true</withinFiveYears>", ...over };
+  return `<?xml version="1.0"?><edgarSubmission><primaryIssuer><cik>1</cik><entityName>ACME AI, INC.</entityName>
+<issuerAddress><street1>1 Home St</street1><city>${v.city}</city><stateOrCountry>CA</stateOrCountry></issuerAddress><issuerPhoneNumber>555</issuerPhoneNumber>
+<entityType>${v.type}</entityType><yearOfInc>${v.young}<value>2025</value></yearOfInc></primaryIssuer>
+<relatedPersonsList><relatedPersonInfo><relatedPersonName><firstName>Ada</firstName><lastName>Byron</lastName></relatedPersonName><relatedPersonRelationshipList><relationship>Executive Officer</relationship></relatedPersonRelationshipList></relatedPersonInfo>
+<relatedPersonInfo><relatedPersonName><firstName>Ivy</firstName><lastName>Vest</lastName></relatedPersonName><relatedPersonRelationshipList><relationship>Director</relationship></relatedPersonRelationshipList></relatedPersonInfo></relatedPersonsList>
+<offeringData><industryGroup><industryGroupType>${v.field}</industryGroupType></industryGroup><typeOfFiling><newOrAmendment><isAmendment>${v.amendment}</isAmendment></newOrAmendment><dateOfFirstSale><value>2026-12-10</value></dateOfFirstSale></typeOfFiling>
+<offeringSalesAmounts><totalOfferingAmount>3000000</totalOfferingAmount><totalAmountSold>${v.sold}</totalAmountSold></offeringSalesAmounts></offeringData></edgarSubmission>`;
+};
+const filing = { name: "ACME AI, INC.", cik: "123", path: "edgar/data/123/0000123-26-000004.txt" };
+
+test("the SEC's daily list keeps young companies' names and drops funds", () => {
+  const index = [
+    "Form Type   Company Name                  CIK         Date Filed  File Name",
+    "-----------------------------------------------------------------------------",
+    "D           ACME AI, INC.                 123         20261222    edgar/data/123/0000123-26-000004.txt",
+    "D           Big Tech Fund III, L.P.       124         20261222    edgar/data/124/0000124-26-000001.txt",
+    "D/A         Older Co                      125         20261222    edgar/data/125/0000125-26-000001.txt",
+    "10-K        Public Co                     126         20261222    edgar/data/126/0000126-26-000001.txt",
+  ].join("\n");
+  assert.deepEqual(filingsIn(index), [filing]);
+  assert.equal(xmlUrl(filing), "https://www.sec.gov/Archives/edgar/data/123/000012326000004/primary_doc.xml");
+});
+
+test("a raise keeps the name, amount and officers, and no addresses or phones", () => {
+  const r = raiseFrom(FORM(), filing, "2026-12-22")!;
+  assert.deepEqual([r.name, r.amount, r.cities, r.date, r.people], ["Acme Ai, Inc.", 2500000, ["sf"], "2026-12-10", ["Ada Byron"]]);
+  assert.ok(!/Home St|555/.test(JSON.stringify(r)));
+});
+
+test("funds, property, updates, small and old filings are left out", () => {
+  for (const over of [{ field: "Pooled Investment Fund" }, { field: "Commercial" }, { type: "Limited Partnership" }, { amendment: "true" }, { sold: "20000" }, { young: "<overFiveYears>true</overFiveYears>" }, { city: "FRESNO" }]) {
+    assert.equal(raiseFrom(FORM(over), filing, "2026-12-22"), null, JSON.stringify(over));
+  }
+  assert.throws(() => raiseFrom("<html>Undeclared Automated Tool</html>", filing, "2026-12-22"));
+});
+
+test("a raise joins a startup only with the same name and city", () => {
+  const r = raiseFrom(FORM(), filing, "2026-12-22")!;
+  const here: any = startup("Acme AI"), there: any = startup("Acme AI", { cities: ["nyc"] });
+  assert.equal(joinRaises([here], [r]).length, 0);
+  assert.equal(here.raised.amount, 2500000);
+  assert.equal(joinRaises([there], [r]).length, 1);
+});
+
+test("a name and link are read from a resume", () => {
+  assert.deepEqual(details("Sam Lee\nToronto | github.com/samlee\nPython"), { name: "Sam Lee", link: "https://github.com/samlee" });
+  assert.equal(details("CURRICULUM VITAE OF A PERSON WHO\nx").name, "");
+});
+
+test("a Word file is unpacked", async () => {
+  const xml = Buffer.from("<w:p><w:t>Python &amp; SQL</w:t></w:p>"), name = Buffer.from("word/document.xml"), data = deflateRawSync(xml);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8); local.writeUInt16LE(name.length, 26);
+  const dir = Buffer.alloc(46); dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(8, 10); dir.writeUInt32LE(data.length, 20); dir.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 10); end.writeUInt32LE(local.length + name.length + data.length, 16);
+  const zip = Buffer.concat([local, name, data, dir, name, end]);
+  const buffer = zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.length) as ArrayBuffer;
+  assert.equal((await docxText(buffer)).trim(), "Python & SQL");
+});
+
+test("titles sort into kinds of work", () => {
+  assert.deepEqual(kindsOf("Founding Engineer"), ["eng"]);
+  assert.deepEqual(kindsOf("Product Designer"), ["design"]);
+  assert.deepEqual(kindsOf("Machine Learning Engineer"), ["eng", "ai"]);
+});
+
+test("jobs are read from a company's own careers page", () => {
+  const html = `<a href="/careers">Careers</a><a class="x" href="/careers/founding-engineer"><h3>Founding Engineer</h3><p>SF, Full-time</p></a>
+    <a href="/careers/designer"><div>Product Designer</div><div>Apply</div></a><a href="/careers/our-values">Values</a><a href="https://else.com/careers/engineer">Engineer</a>`;
+  assert.deepEqual(jobLinks(html, "https://acme.com/careers"), [
+    { title: "Founding Engineer", url: "https://acme.com/careers/founding-engineer" },
+    { title: "Product Designer", url: "https://acme.com/careers/designer" },
+  ]);
+});
+
+test("Hacker News links are kept whole, and a job board isn't the company's site", () => {
+  const s = fromHn({ id: 1, text: 'Acme | Engineer | SF<p><a href="https:&#x2F;&#x2F;jobs.ashbyhq.com&#x2F;acme&#x2F;long-id">https:&#x2F;&#x2F;jobs.ashbyhq.com&#x2F;ac...</a> <a href="https:&#x2F;&#x2F;acme.com">https:&#x2F;&#x2F;acme.com</a>' }, "December 2026", 0)!;
+  assert.equal(s.website, "https://acme.com");
+  assert.equal(boardIn(s.text)?.slug, "acme");
+});
+
+test("funding is read from a post", () => {
+  assert.deepEqual(["We're a Series A company", "Foo (YC S25) | SF", "seed-stage startup", "we plant seeds"].map(fundedIn), ["Series A", "YC S25", "Seed", null]);
+});
+
+test("a startup hiring somewhere we can't read stays, below real matches", () => {
+  const rows = match([startup("Unread", { hiring: true, team: 5, contact: "a@b.c" }), startup("Fits", { skills: ["Evals"], team: 90, age: 13 }), startup("Neither")], want);
+  assert.deepEqual(rows.map((r) => [r.startup.name, r.bars]), [["Fits", 5], ["Unread", 0]]);
+});
+
+test("benefits in a job post aren't skills", () => {
+  assert.deepEqual(job("Engineer", "u", "SF", "Python. Great healthcare and a quick recruiting process.").skills, ["Python"]);
+  assert.deepEqual(job("Recruiting Lead", "u", "SF", "").skills, ["Recruiting"]);
+});
