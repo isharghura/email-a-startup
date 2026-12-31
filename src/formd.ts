@@ -47,7 +47,7 @@ export function raiseFrom(xml: string, f: Filing, filed: string): Raise | null {
   if (tag(xml, "isAmendment") === "true" || amount < MIN) return null;
   if (plain(tag(issuer, "entityType")) !== "Corporation" || !FIELDS.test(field) || NOT.test(field)) return null;
   if (!/<withinFiveYears>\s*true/.test(issuer)) return null;
-  const place = [title(plain(tag(address, "city"))), plain(tag(address, "stateOrCountry"))].filter(Boolean).join(", ");
+  const place = [title(plain(tag(address, "city"))), plain(tag(address, "stateOrCountry")).replace(/.*\d.*/, "")].filter(Boolean).join(", ");
   const cities = citiesIn(place).filter((c) => c !== "remote");
   if (cities.length === 0) return null;
   // Filed names only, no home or office addresses or phone numbers.

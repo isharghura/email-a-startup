@@ -181,7 +181,8 @@ async function raises(): Promise<Raise[] | null> {
         if (!xml.ok) throw new Error(`${xml.status}`);
         const r = raiseFrom(await xml.text(), f, d);
         read++;
-        if (r) kept.set(r.id, r);
+        // A company can file months after it raised. That money isn't fresh.
+        if (r && r.date >= day(RAISE_DAYS)) kept.set(r.id, r);
       } catch { failed++; }
     });
   }

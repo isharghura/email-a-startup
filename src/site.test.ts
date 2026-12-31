@@ -111,6 +111,7 @@ test("the SEC's daily list keeps young companies' names and drops funds", () => 
 test("a raise keeps the name, amount and officers, and no addresses or phones", () => {
   const r = raiseFrom(FORM(), filing, "2026-12-22")!;
   assert.deepEqual([r.name, r.amount, r.cities, r.date, r.people], ["Acme Ai, Inc.", 2500000, ["sf"], "2026-12-10", ["Ada Byron"]]);
+  assert.equal(raiseFrom(FORM({ city: "LONDON" }).replace("<stateOrCountry>CA", "<stateOrCountry>X0"), filing, "2026-12-22")!.place, "London");
   assert.ok(!/Home St|555/.test(JSON.stringify(r)));
 });
 
