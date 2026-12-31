@@ -3,18 +3,19 @@
 // DAYS sets how far back to read SEC filings.
 // With --out it writes files and sends nothing.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { type Found as Scanned, hostOf, isLate, isStartup, laterRound, MOST_OPEN, roundIn, shortName } from "../src/boards.ts";
 import { filingsIn, raiseFrom, xmlUrl } from "../src/formd.ts";
 import { type Board, boardIn, boardPage, boardUrl, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "../src/jobs.ts";
+import { type Funding, funding } from "../src/funding.ts";
 import { investorsIn } from "../src/investors.ts";
 import { aboutIn, iconsIn, imageType } from "../src/logos.ts";
 import { disallowed } from "../src/robots.ts";
 import { fromHn, fromYc, plain, type HnPost, type YcCompany } from "../src/sources.ts";
 import type { Job, Listing, Raise, Startup } from "../src/types.ts";
+import { each, every, json, page, send, SITE, UA } from "../src/web.ts";
 import { CITIES } from "../public/static/cities.js";
 import { skillsIn } from "../public/static/skills.js";
 
-const SITE = process.env.SITE ?? "https://emailastartup.pages.dev";
-const UA = `email-a-startup/1.0 (+${SITE})`;
 const MAX_AGE_MONTHS = 13;
 const RAISE_DAYS = 120;
 const now = new Date();
@@ -24,38 +25,8 @@ const outAt = args.indexOf("--out");
 const out = outAt >= 0 ? args.splice(outAt, 2)[1] : null;
 const wanted = args.length ? args : ["yc", "vc", "hn", "raises"];
 
-async function json<T>(url: string, tries = 3): Promise<T> {
-  try {
-    const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(60_000) });
-    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    return await res.json() as T;
-  } catch (e) {
-    // A missing board won't appear by asking again. A dropped connection might.
-    if (tries <= 1 || / answered 4/.test((e as Error).message)) throw e;
-    await new Promise((r) => setTimeout(r, 2_000));
-    return json<T>(url, tries - 1);
-  }
-}
-
-async function page(url: string): Promise<{ url: string; html: string } | null> {
-  try {
-    const res = await fetch(url, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(6_000) });
-    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text")) return null;
-    return { url: res.url, html: (await res.text()).slice(0, 600_000) };
-  } catch {
-    return null;
-  }
-}
-
-async function each<T>(items: T[], at: number, run: (item: T) => Promise<void>) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: at }, async () => {
-    for (let i = queue.shift(); i !== undefined; i = queue.shift()) await run(i);
-  }));
-}
-
 type Found = ReturnType<typeof job>;
-interface Own { jobs: Found[]; careers: string; about: string; logo: boolean }
+interface Own { jobs: Found[]; careers: string; about: string; logo: boolean; board?: Board | null }
 interface Logo { id: string; type: string; data: string }
 const logos: Logo[] = [];
 
@@ -100,6 +71,7 @@ async function ownSite(id: string, website: string, known: Board | null = null):
       own.careers = readable(careersPage.html);
     }
   }
+  own.board = board;
   if (board) own.jobs = await fromBoard(board);
   else {
     await each(careersPage ? jobLinks(careersPage.html, careersPage.url).filter((l) => allowed(l.url)) : [], 3, async (l) => {
@@ -117,9 +89,15 @@ const readable = (html: string) => plain(html.replace(/<(script|style|svg|noscri
 
 const NO_BOARD: Board = { host: "ashby", slug: "" };
 
+// Lever asks for a second between requests.
+const leverTurn = every(1_000);
+
 async function fromBoard(board: Board): Promise<Found[]> {
   if (!board.slug) return [];
-  try { return jobsFrom(board.host, await json(boardUrl(board))); } catch { return []; }
+  try {
+    if (board.host === "lever") await leverTurn();
+    return jobsFrom(board.host, await json(boardUrl(board)));
+  } catch { return []; }
 }
 
 /** Role inboxes a company put on its own careers page. A person's address there is left alone. */
@@ -141,15 +119,21 @@ const pitch = (text: string) =>
 /** The jobs most people can use come first, since only some are kept: a listed city, then not senior. */
 const trim = (jobs: Found[]) => [...jobs].sort((a, b) => Number(b.cities.length > 0) - Number(a.cities.length > 0) || Number(a.senior) - Number(b.senior)).slice(0, 30);
 
-const listing = (s: Startup, what: string, own: Own, contact: string | null): Listing => {
+/** Small enough that an email reaches someone who decides, and not at a late round. */
+const small = (jobs: Found[], round: string | null) => jobs.length <= MOST_OPEN && !isLate(round);
+
+/** A job as the page gets it. The usual answers are left out, since there are thousands of these. */
+const sent = ({ investors, text, early, senior, visa, ...j }: Found): Job => ({ ...j, ...(early && { early }), ...(senior && { senior }), ...(visa && { visa }) });
+
+const listing = (s: Startup, what: string, own: Own, contact: string | null, more: { round?: string | null; investors?: string[] } = {}): Listing => {
   const said = `${s.source === "hn" ? s.text : ""}\n${own.careers}`;
   return {
     id: s.id, name: s.name, source: s.source, link: s.link, website: s.website,
     what: short(what), cities: s.cities, when: s.when, age: s.ageMonths, team: s.teamSize,
-    hiring: s.hiring || own.jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : null, contact,
-    investors: [...new Set([...(s.source === "yc" ? ["Y Combinator"] : []), ...investorsIn(said), ...own.jobs.flatMap((j) => j.investors)])],
+    hiring: s.hiring || own.jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : more.round ?? null, contact,
+    investors: [...new Set([...(s.source === "yc" ? ["Y Combinator"] : []), ...investorsIn(said), ...own.jobs.flatMap((j) => j.investors), ...(more.investors ?? [])])],
     open: own.jobs.length, logo: own.logo, visa: visaIn(said), skills: skillsIn(s.text),
-    jobs: trim(own.jobs).map(({ investors, text, ...j }) => j as Job),
+    jobs: trim(own.jobs).map(sent),
   };
 };
 
@@ -159,24 +143,63 @@ async function yc(): Promise<Listing[]> {
   const rows: Listing[] = [];
   await each(picked, 40, async ({ c, s }) => {
     const own = await ownSite(s.id, s.website);
+    if (!small(own.jobs, null)) return;
     rows.push(listing(s, c.one_liner || c.long_description, own, inboxIn(own.careers, s.website)));
   });
   return rows;
 }
 
-/** Startups from data/startups.json, each with the job board it runs itself. */
+const notYc = (investors: string[]) => investors.some((i) => i !== "Y Combinator");
+const boardKey = (b: Board) => `${b.host}:${b.slug}`.toLowerCase();
+
+/**
+ * Startups backed by investors other than Y Combinator, from three places: data/startups.json,
+ * companies in AI Funding, and the job boards the weekly scan kept. Each is read from its own site and board.
+ */
 async function vc(): Promise<Listing[]> {
-  const list = JSON.parse(await readFile(new URL("../data/startups.json", import.meta.url), "utf8")) as { name: string; site: string; board: string }[];
+  const hand = JSON.parse(await readFile(new URL("../data/startups.json", import.meta.url), "utf8")) as { name: string; site: string; board: string }[];
+  const scanned = process.env.BOARDS ? JSON.parse(await readFile(process.env.BOARDS, "utf8")) as Scanned[] : Object.values(await json<Record<string, Scanned[]>>(`${SITE}/api/boards`)).flat();
+  const funded = await funding();
+  if (funded.length < 800) throw new Error(`only ${funded.length} companies in AI Funding`);
+  const bySite = new Map(funded.map((f) => [hostOf(f.site), f]));
+
+  interface Pick { name: string; site: string; board: Board | null; investors: string[]; about?: Funding; id: string }
+  const picks: Pick[] = [];
+  const ids = new Set<string>(), sites = new Set<string>(), boards = new Set<string>();
+  const add = (name: string, site: string, board: Board | null, investors: string[]) => {
+    const host = hostOf(site);
+    if ((host && sites.has(host)) || (board && boards.has(boardKey(board)))) return;
+    const slug = (board?.slug ?? bySite.get(host)?.slug ?? host).toLowerCase().replace(/[^a-z0-9.-]+/g, "-");
+    const id = ids.has(`vc-${slug}`) ? `vc-${board?.host ?? "site"}-${slug}` : `vc-${slug}`;
+    ids.add(id); if (host) sites.add(host); if (board) boards.add(boardKey(board));
+    picks.push({ name, site, board, investors, about: bySite.get(host), id });
+  };
+  const parse = (b: string): Board => ({ host: b.split(":")[0] as Board["host"], slug: b.slice(b.indexOf(":") + 1) });
+  for (const h of hand) add(h.name, h.site, parse(h.board), []);
+  for (const b of scanned) add(shortName(b.name), b.site, parse(b.board), b.investors);
+  for (const f of funded) if (!f.late && notYc(f.investors) && isStartup(f.name)) add(shortName(f.name), f.site, null, []);
+
   const rows: Listing[] = [];
-  await each(list, 20, async ({ name, site, board }) => {
-    const [host, slug] = board.split(":") as [Board["host"], string];
-    const id = `vc-${slug.toLowerCase()}`;
-    const own = await ownSite(id, site, { host, slug });
-    const cities = [...new Set(own.jobs.flatMap((j) => j.cities))];
-    if (own.jobs.length === 0 || cities.length === 0) return;
-    own.about ||= introIn(name, own.jobs.map((j) => j.text));
-    rows.push(listing({ id, name, source: "vc", link: boardPage({ host, slug }), website: site, text: own.about, cities, when: "", ageMonths: 0, teamSize: null, hiring: true, contact: null }, own.about, own, null));
-  });
+  // The ones with a known board go first, so a board found on a site afterwards isn't added twice.
+  for (const group of [picks.filter((p) => p.board), picks.filter((p) => !p.board)]) {
+    await each(group, 20, async ({ id, name, site, board, investors, about }) => {
+      if (about?.late) return;
+      const own = site ? await ownSite(id, site, board) : { jobs: await fromBoard(board!), careers: "", about: "", logo: false };
+      const found = board ?? own.board;
+      if (found) {
+        if (!board && boards.has(boardKey(found))) return;
+        boards.add(boardKey(found));
+      }
+      const said = roundIn(own.jobs.map((j) => j.text));
+      const cities = [...new Set(own.jobs.flatMap((j) => j.cities))];
+      if (own.jobs.length === 0 || cities.length === 0 || !small(own.jobs, said)) return;
+      own.about ||= introIn(name, own.jobs.map((j) => j.text));
+      if (!own.about) return;
+      rows.push(listing({ id, name, source: "vc", link: found ? boardPage(found) : site, website: site, text: own.about, cities, when: "", ageMonths: 0, teamSize: null, hiring: true, contact: null }, own.about, own, null,
+        { round: laterRound(said, about?.round ?? null), investors: [...investors, ...(about?.investors ?? [])] }));
+    });
+  }
+  console.log(`vc: ${hand.length} by hand, ${scanned.length} scanned, ${funded.length} in AI Funding, ${picks.length} read`);
   return rows;
 }
 
@@ -198,9 +221,11 @@ async function hn(): Promise<Listing[]> {
       // Many posts name no roles and point to a job board instead.
       const inPost = jobsInPost(s.text, s.link);
       const board = inPost.length ? null : boardIn(s.text);
+      const jobs = board ? await fromBoard(board) : inPost;
+      if (!small(jobs, roundIn([s.text]))) return;
       // Only the logo is wanted from their site. The post already says the rest.
       const { logo } = s.website ? await ownSite(s.id, new URL(s.website).origin, NO_BOARD) : { logo: false };
-      rows.push(listing(s, pitch(s.text), { jobs: board ? await fromBoard(board) : inPost, careers: "", about: "", logo }, s.contact));
+      rows.push(listing(s, pitch(s.text), { jobs, careers: "", about: "", logo }, s.contact));
     });
   }
   return rows;
@@ -250,12 +275,22 @@ async function raises(): Promise<Raise[] | null> {
   return [...kept.values()];
 }
 
-const LEAST: Record<string, number> = { yc: 300, vc: 60, hn: 20, raises: 0 };
+const LEAST: Record<string, number> = { yc: 300, vc: 400, hn: 20, raises: 0 };
 let bad = false;
-const send = (feed: string, data: unknown) => fetch(`${SITE}/api/ingest?feed=${feed}`, {
-  method: "POST", body: JSON.stringify(data),
-  headers: { "content-type": "application/json", authorization: `Bearer ${process.env.REFRESH_SECRET}` },
-});
+/** The database holds at most 2 MB in a row, so a long list goes in parts. */
+async function sendAll(feed: string, rows: unknown[]) {
+  const parts: unknown[][] = [[]];
+  for (let size = 0, i = 0; i < rows.length; i++) {
+    const n = JSON.stringify(rows[i]).length;
+    if (size + n > 900_000) { parts.push([]); size = 0; }
+    parts.at(-1)!.push(rows[i]);
+    size += n;
+  }
+  for (const [i, part] of parts.entries()) {
+    const res = await send(feed, part, `&part=${i}&parts=${parts.length}`);
+    if (!res.ok) throw new Error(`the site answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+}
 await Promise.all(Object.entries({ yc, vc, hn, raises }).filter(([name]) => wanted.includes(name)).map(async ([name, run]) => {
   try {
     const rows = await run();
@@ -270,8 +305,7 @@ await Promise.all(Object.entries({ yc, vc, hn, raises }).filter(([name]) => want
       await mkdir(out, { recursive: true });
       await writeFile(`${out}/${name}.json`, JSON.stringify(rows));
     } else {
-      const res = await send(name, rows);
-      if (!res.ok) throw new Error(`the site answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      await sendAll(name, rows);
       console.log(`${name}: sent`);
     }
   } catch (e) {

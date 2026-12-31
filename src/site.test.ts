@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
 import { draft, followUp, gmailLink, unfinished, words } from "../public/static/draft.js";
-import { joinRaises, match } from "../public/static/match.js";
+import { joinRaises, match, joinSources } from "../public/static/match.js";
 import { details, docxText } from "../public/static/resume.js";
 import { kindsOf, skillsIn } from "../public/static/skills.js";
 import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
 import { boardIn, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
+import { isLate, isStartup, roundIn, shortName, siteOf, slugsIn, stageOf } from "./boards.ts";
+import { fundingFrom } from "./funding.ts";
 import { investorsIn } from "./investors.ts";
 import { aboutIn, iconsIn, imageType } from "./logos.ts";
 import { disallowed } from "./robots.ts";
@@ -227,4 +229,56 @@ test("a site's best icon is picked, and only real images are kept", () => {
   assert.equal(imageType(Buffer.from("<svg xmlns='x'></svg>")), "image/svg+xml");
   assert.equal(imageType(Buffer.from("<!DOCTYPE html><svg>")), null);
   assert.equal(aboutIn(`<meta property="og:description" content="We make 'things'">`), "We make 'things'");
+});
+
+test("a round is read only from what a company says about itself", () => {
+  assert.equal(roundIn(["We recently raised a $25M Series B led by Accel.", "We closed our Series A last year."]), "Series B");
+  assert.equal(roundIn(["Maze is a well-funded Series A startup using agents."]), "Series A");
+  assert.equal(roundIn(["We are a seed-stage company."]), "Seed");
+  assert.equal(roundIn(["Experience at a hardware startup, ideally Seed to Series B, is required."]), null);
+  assert.equal(roundIn(["You've been an engineer at a Series D company."]), null);
+  assert.equal(roundIn(["Our customers include Series E companies."]), null);
+  assert.ok(isLate(roundIn(["We just announced our $200M Series D."])));
+  assert.ok(isLate(roundIn(["We are a publicly traded company."])));
+  assert.ok(!isLate("Series C") && !isLate(null));
+});
+
+test("rounds from the funding database are put in the same words", () => {
+  assert.deepEqual(["Series A Extension", "Series A+", "Pre-seed", "Seed+", "Post-IPO Debt", "Growth", "Undisclosed", null].map((s) => stageOf(s)), ["Series A", "Series A", "Pre-seed", "Seed", "Late", "Late", null, null]);
+});
+
+test("a company in the funding database keeps its highest round and known investors", () => {
+  const company = { slug: "a", name: "A", websiteUrl: "https://www.a.com" };
+  const round = (stage: string, ...names: string[]) => ({ companySlug: "a", stage, investors: names.map((name) => ({ name })) });
+  assert.deepEqual(fundingFrom([company], [round("Seed", "Andreessen Horowitz"), round("Series A", "Accel-KKR", "Somebody")]), [{ slug: "a", name: "A", site: "https://www.a.com", round: "Series A", late: false, investors: ["a16z"] }]);
+  assert.equal(fundingFrom([company], [round("Series B", "Accel"), round("IPO")])[0].late, true);
+});
+
+test("investors and agencies with a job board aren't startups", () => {
+  assert.deepEqual(["a16z", "Aegis Ventures", "LB Capital", "Sequoia", "Runlayer", "Index Exchange"].map(isStartup), [false, false, false, false, true, true]);
+  assert.deepEqual(["Phylo, Inc.", "Happyrobot Inc.", "Meshy LLC", "Zinc"].map(shortName), ["Phylo", "Happyrobot", "Meshy", "Zinc"]);
+});
+
+test("a company's site comes from its board, never the board itself", () => {
+  assert.equal(siteOf("ashby", '{"publicWebsite":"https://www.runlayer.com/jobs"}', "Runlayer", []), "https://www.runlayer.com");
+  assert.equal(siteOf("ashby", '{"publicWebsite":"https://jobs.ashbyhq.com/aim"}', "AIM", []), "");
+  assert.equal(siteOf("greenhouse", "", "Pallet", [{ url: "https://job-boards.greenhouse.io/pallet/jobs/1", text: "See https://www.pallet.com/about and https://techcrunch.com/x" }]), "https://www.pallet.com");
+});
+
+test("board names are read from Common Crawl's list of pages", () => {
+  const line = (u: string) => `com,ashbyhq,jobs)/x 2026 {"url": "${u}", "status": "200"}`;
+  assert.deepEqual(slugsIn([line("https://jobs.ashbyhq.com/acme/12"), line("https://jobs.ashbyhq.com/acme"), line("https://jobs.ashbyhq.com/The%20Co?x=1"), line("https://jobs.ashbyhq.com/robots.txt"), line("https://boards.greenhouse.io/embed/job_app?for=x"), line("https://other.com/a")].join("\n")), ["acme", "The Co"]);
+});
+
+test("a startup in two sources is shown once, with the address from its own domain", () => {
+  const a = startup("Acme", { website: "https://www.acme.com", investors: ["a16z"], funded: null });
+  const post = startup("hn-1", { name: "Acme Inc", website: "https://acme.com", contact: "jobs@acme.com", investors: ["Accel"], funded: "Seed" });
+  const { startups, ids } = joinSources([a], [post]);
+  assert.equal(startups.length, 1);
+  assert.deepEqual([startups[0].contact, startups[0].investors, startups[0].funded], ["jobs@acme.com", ["a16z", "Accel"], "Seed"]);
+  assert.equal(ids.get("hn-1"), startups[0]);
+  const other = startup("hn-2", { name: "Acme", website: "https://acme.dev", contact: "hi@acme.dev", investors: ["GV"] });
+  const b = startup("Acme", { website: "https://www.acme.com" });
+  joinSources([b], [other]);
+  assert.deepEqual([b.contact, b.investors], [null, []]);
 });

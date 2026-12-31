@@ -40,9 +40,9 @@ export interface Job {
   cities: City[];
   kinds: string[];
   skills: string[];
-  early: boolean;
-  senior: boolean;
-  visa: "no" | "yes" | null;
+  early?: boolean;
+  senior?: boolean;
+  visa?: "no" | "yes" | null;
 }
 
 export interface Listing {
@@ -57,11 +57,11 @@ export interface Listing {
   age: number;
   team: number | null;
   hiring: boolean;
-  /** What a Hacker News post says about its funding, such as "Series A". */
+  /** Its last known round, such as "Series A". */
   funded: string | null;
   contact: string | null;
   visa: "no" | "yes" | null;
-  /** Investors named by the company itself. */
+  /** Investors named by the company itself or by AI Funding. */
   investors: string[];
   /** Every open job, even ones cut from the list below. */
   open: number;

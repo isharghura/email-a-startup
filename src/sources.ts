@@ -69,7 +69,7 @@ export function fromYc(c: YcCompany, now: Date): Startup {
 }
 
 /** Job boards, short links and documents, none of which is the company's own site. */
-const NOT_THEIRS = /ashbyhq|greenhouse|grnh\.se|lever\.co|workday|workable|dover\.com|gem\.com|rippling|notion\.|google\.com|bit\.ly|linkedin|twitter|x\.com\/|github\.com|ycombinator|youtu|wellfound|breezy|bamboohr|smartrecruiters|teamtailor|forms\.gle|typeform|calendly/i;
+export const NOT_THEIRS = /ashbyhq|greenhouse|grnh\.se|lever\.co|workday|workable|dover\.com|gem\.com|rippling|notion\.|google\.com|bit\.ly|linkedin|twitter|x\.com\/|github\.com|ycombinator|youtu|wellfound|breezy|bamboohr|smartrecruiters|teamtailor|forms\.gle|typeform|calendly/i;
 
 /** Posts also link to news and customers, so a link only counts if it's named after them or their email. */
 export function siteIn(text: string, name: string, contact: string | null): string {

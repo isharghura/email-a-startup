@@ -68,6 +68,30 @@ const sum = (skills, w) => skills.reduce((t, k) => t + (w.get(k) ?? 0), 0);
 export const nameKey = (name) =>
   name.toLowerCase().replace(/\b(inc|corp|corporation|incorporated|co|company|labs?|technologies|pbc|ltd|llc)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
 
+const host = (site) => { try { return new URL(site).host.replace(/^www\./, ""); } catch { return ""; } };
+
+/**
+ * One startup can be in several sources. The first list knows the most about it, and takes what the others add.
+ * An address only carries over when it's at the startup's own domain, since two companies can share a name.
+ */
+export function joinSources(...lists) {
+  const byName = new Map();
+  const ids = new Map();
+  for (const s of lists.flat()) {
+    const key = nameKey(s.name) || s.id;
+    const first = byName.get(key);
+    ids.set(s.id, first ?? s);
+    if (!first) { byName.set(key, s); continue; }
+    const own = host(first.website);
+    const domain = s.contact?.split("@")[1];
+    if (!own || (own !== domain && own !== host(s.website))) continue;
+    if (domain === own) first.contact ??= s.contact;
+    first.funded ??= s.funded;
+    first.investors = [...new Set([...first.investors, ...s.investors])];
+  }
+  return { startups: [...byName.values()], ids };
+}
+
 /** Puts a raise on the startup it belongs to. Same name and same city, or it's left on its own. */
 export function joinRaises(startups, raises) {
   const byName = new Map(startups.map((s) => [nameKey(s.name), s]));

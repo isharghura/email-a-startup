@@ -1,7 +1,7 @@
 import { CITIES } from "./cities.js";
 import { bars, el, icon, out, people, web } from "./dom.js";
 import { draft, followUp, gmailLink, mailLink, unfinished, words } from "./draft.js";
-import { joinRaises, match, nameKey } from "./match.js";
+import { joinRaises, joinSources, match } from "./match.js";
 import { INVESTORS } from "./investors.js";
 import { details, readResume } from "./resume.js";
 import { KINDS, skillsIn } from "./skills.js";
@@ -19,6 +19,7 @@ const state = { city: "any", kind: "any", backer: "any", early: false, visa: fal
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* Private windows can refuse. */ } };
 
 let startups = [];
+let ids = new Map();
 let raises = [];
 let loaded = false;
 let shown = PAGE;
@@ -32,7 +33,7 @@ const day = (d) => new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLoc
 const button = (text, onclick, kind = "") => el("button", { type: "button", class: `button ${kind}`, onclick }, text);
 const textButton = (text, onclick) => el("button", { type: "button", class: "link", onclick }, text);
 const go = (to) => { location.hash = to; };
-const find = (id) => startups.find((s) => s.id === id);
+const find = (id) => ids.get(id);
 const search = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 const linkedin = (q) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`;
 const active = () => state.skills.filter((k) => !state.off.includes(k));
@@ -42,7 +43,7 @@ const isDue = (e) => !e.replied && !e.followed && dueOn(e) <= new Date();
 const FIT = ["", "Slight fit", "Some fit", "Good fit", "Strong fit", "Best fit"];
 
 const fresh = (s) => (s.raised ? `Raised ${money(s.raised.amount)}, ${day(s.raised.date)}`
-  : s.funded ? `Says ${s.funded}`
+  : s.funded ? s.funded
   : s.source === "vc" ? plural(s.open, "open job")
   : s.source === "hn" ? (s.age === 0 ? "Posted this month" : "Posted last month")
   : s.age === 0 ? "Joined YC this month" : `Joined YC ${plural(s.age, "month")} ago`);
@@ -180,6 +181,7 @@ function card({ startup: s, jobs, bars: n }) {
       hiring && el("small", { class: "hiring" }, hiring),
       el("ul", { class: "facts" },
         n > 0 && el("li", {}, bars(n), FIT[n]),
+        s.funded && !/^YC/.test(s.funded) && el("li", {}, s.funded),
         s.investors.length > 0 && el("li", {}, `Backed by ${backers(s, 2)}`),
         e && el("li", { class: "yes" }, `Emailed ${day(e.at)}`)))),
     saveButton(s));
@@ -398,7 +400,7 @@ function write(id) {
 // ---------- Moving around
 
 const footer = () => el("footer", {},
-  el("p", {}, "Startups come from ", out("https://github.com/yc-oss/api", {}, "a public copy of Y Combinator's directory"), ", ", out("https://news.ycombinator.com/submitted?id=whoishiring", {}, "Hacker News hiring threads"), ", SEC filings and a list of venture-backed startups. Jobs, logos and investors come from each company's own pages. Updated daily, but check the post before you write."),
+  el("p", {}, "Startups come from ", out("https://github.com/yc-oss/api", {}, "a public copy of Y Combinator's directory"), ", ", out("https://news.ycombinator.com/submitted?id=whoishiring", {}, "Hacker News hiring threads"), ", SEC filings, and public job boards listed by ", out("https://datahub.io/lastroundai-hiring-data/lastroundai-hiring-data/ats-directory", {}, "LastRound AI"), " and ", out("https://commoncrawl.org", {}, "Common Crawl"), ". Jobs and logos come from each company's own pages. Investors and rounds come from there or from ", out("https://aifunding.me", {}, "AI Funding"), ". Updated daily, but check the post before you write."),
   el("p", {}, "Email addresses are only ones a company posted itself. This site can't send email for you."));
 
 const TABS = [["", "find", "Find"], ["raised", "raised", "Just raised"], ["saved", "saved", "Saved"], ["sent", "sent", "Sent"]];
@@ -436,12 +438,7 @@ try {
   const res = await fetch("/api/startups");
   if (!res.ok) throw new Error(String(res.status));
   const data = await res.json();
-  // One startup can be in two sources. The first here knows the most about it.
-  const names = new Set();
-  startups = [...data.yc, ...data.vc, ...data.hn].filter((s) => {
-    const key = nameKey(s.name) || s.id;
-    return !names.has(key) && names.add(key);
-  });
+  ({ startups, ids } = joinSources(data.yc, data.vc, data.hn));
   raises = joinRaises(startups, data.raises);
   loaded = true;
   render();

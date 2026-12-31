@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types src/*.test.ts",
     "refresh": "node --experimental-strip-types scripts/refresh.ts",
+    "scan": "node --experimental-strip-types scripts/scan.ts",
     "deploy": "npm test && npm run typecheck && npm run vendor && wrangler pages deploy --branch main",
     "collect": "node --experimental-strip-types scripts/collect.ts",
     "rank": "node --experimental-strip-types scripts/rank.ts"

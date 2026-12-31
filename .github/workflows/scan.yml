@@ -1,0 +1,27 @@
+name: Find new startups
+
+on:
+  schedule:
+    - cron: "11 5 * * 0"
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # Lever asks for a second between requests, so its 2,000 boards take most of an hour.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ashby, greenhouse, lever]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --experimental-strip-types scripts/scan.ts ${{ matrix.host }}
+        env:
+          REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
+          SITE: https://emailastartup.pages.dev

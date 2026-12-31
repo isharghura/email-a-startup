@@ -28,7 +28,7 @@ export const boardUrl = (b: Board) => ({
   lever: `https://api.lever.co/v0/postings/${encodeURIComponent(b.slug)}?mode=json`,
 })[b.host];
 
-export function visaIn(text: string): Job["visa"] {
+export function visaIn(text: string): "no" | "yes" | null {
   if (blockedForVisa(text)) return "no";
   return /(?:we|will|can|do|happy to|able to) (?:\w+ )?sponsor(?!ed)|visa sponsorship(?! (?:is )?(?:not|un))|sponsor(?:s|ing)? (?:\w+ )?visas?/i.test(text) ? "yes" : null;
 }
