@@ -81,7 +81,7 @@ function more(rows, make) {
 
 // ---------- Choosing
 
-/** A menu that shows its answer as plain words. The phone's own picker opens on tap. */
+/** A menu box that shows its answer. The phone's own picker opens on tap. */
 function choose(label, key, options, then) {
   const words = el("span", { "aria-hidden": "true" });
   const box = el("select", { "aria-label": label, onchange: (e) => {
