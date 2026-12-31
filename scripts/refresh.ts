@@ -151,7 +151,8 @@ async function raises(): Promise<Raise[] | null> {
   // The SEC turns away tools that don't say who runs them, so this waits for a real address.
   const contact = process.env.SEC_CONTACT;
   if (!contact) { console.log("raises: skipped, SEC_CONTACT isn't set"); return null; }
-  const headers = { "user-agent": `Just Raisin ${contact}` };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim())) throw new Error("SEC_CONTACT isn't an email address, so nothing was asked of the SEC");
+  const headers = { "user-agent": `Just Raisin ${contact.trim()}` };
   let next = 0;
   // The SEC allows 10 a second. This stays at 5.
   const sec = async (url: string) => {
