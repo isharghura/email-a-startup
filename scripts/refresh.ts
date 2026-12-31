@@ -3,7 +3,7 @@
 // DAYS sets how far back to read SEC filings.
 // With --out it writes files and sends nothing.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { type Found as Scanned, hostOf, isLate, isStartup, laterRound, MOST_OPEN, roundIn, shortName } from "../src/boards.ts";
+import { type Found as Scanned, hostOf, isLate, isStartup, laterRound, MOST_OPEN, roundIn, shortName, siteInPosts } from "../src/boards.ts";
 import { filingsIn, raiseFrom, xmlUrl } from "../src/formd.ts";
 import { type Board, boardIn, boardPage, boardUrl, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "../src/jobs.ts";
 import { type Funding, funding } from "../src/funding.ts";
@@ -14,6 +14,7 @@ import { fromHn, fromYc, plain, type HnPost, type YcCompany } from "../src/sourc
 import type { Job, Listing, Raise, Startup } from "../src/types.ts";
 import { each, every, json, page, send, SITE, UA } from "../src/web.ts";
 import { CITIES } from "../public/static/cities.js";
+import { nameKey } from "../public/static/match.js";
 import { skillsIn } from "../public/static/skills.js";
 
 const MAX_AGE_MONTHS = 13;
@@ -89,14 +90,21 @@ const readable = (html: string) => plain(html.replace(/<(script|style|svg|noscri
 
 const NO_BOARD: Board = { host: "ashby", slug: "" };
 
+const boardKey = (b: Board) => `${b.host}:${b.slug}`.toLowerCase();
+
 // Lever asks for a second between requests.
 const leverTurn = every(1_000);
 
-async function fromBoard(board: Board): Promise<Found[]> {
+/** What each board said, for finding the company's site when the board doesn't name it. */
+const said = new Map<string, string>();
+
+async function fromBoard(board: Board, keep = false): Promise<Found[]> {
   if (!board.slug) return [];
   try {
     if (board.host === "lever") await leverTurn();
-    return jobsFrom(board.host, await json(boardUrl(board)));
+    const data = await json(boardUrl(board));
+    if (keep) said.set(boardKey(board), JSON.stringify(data));
+    return jobsFrom(board.host, data);
   } catch { return []; }
 }
 
@@ -150,7 +158,6 @@ async function yc(): Promise<Listing[]> {
 }
 
 const notYc = (investors: string[]) => investors.some((i) => i !== "Y Combinator");
-const boardKey = (b: Board) => `${b.host}:${b.slug}`.toLowerCase();
 
 /**
  * Startups backed by investors other than Y Combinator, from three places: data/startups.json,
@@ -182,7 +189,20 @@ async function vc(): Promise<Listing[]> {
   const rows: Listing[] = [];
   // The ones with a known board go first, so a board found on a site afterwards isn't added twice.
   for (const group of [picks.filter((p) => p.board), picks.filter((p) => !p.board)]) {
-    await each(group, 20, async ({ id, name, site, board, investors, about }) => {
+    await each(group, 20, async ({ id, name, site: given, board, investors, about: known }) => {
+      let site = given, about = known;
+      if (!site && board) {
+        const jobs = await fromBoard(board, true);
+        if (jobs.length === 0) return;
+        site = siteInPosts(said.get(boardKey(board)) ?? "", [name, board.slug]);
+        said.delete(boardKey(board));
+        // Two companies can share a name, but not a name and an investor.
+        site ||= funded.find((f) => nameKey(f.name) === nameKey(name) && f.investors.some((i) => i !== "Y Combinator" && investors.includes(i)))?.site ?? "";
+        // Some companies run two boards.
+        if (site && sites.has(hostOf(site))) return;
+        sites.add(hostOf(site));
+        about = bySite.get(hostOf(site));
+      }
       if (about?.late) return;
       const own = site ? await ownSite(id, site, board) : { jobs: await fromBoard(board!), careers: "", about: "", logo: false };
       const found = board ?? own.board;
@@ -190,13 +210,13 @@ async function vc(): Promise<Listing[]> {
         if (!board && boards.has(boardKey(found))) return;
         boards.add(boardKey(found));
       }
-      const said = roundIn(own.jobs.map((j) => j.text));
+      const round = roundIn(own.jobs.map((j) => j.text));
       const cities = [...new Set(own.jobs.flatMap((j) => j.cities))];
-      if (own.jobs.length === 0 || cities.length === 0 || !small(own.jobs, said)) return;
+      if (own.jobs.length === 0 || cities.length === 0 || !small(own.jobs, round)) return;
       own.about ||= introIn(name, own.jobs.map((j) => j.text));
       if (!own.about) return;
       rows.push(listing({ id, name, source: "vc", link: found ? boardPage(found) : site, website: site, text: own.about, cities, when: "", ageMonths: 0, teamSize: null, hiring: true, contact: null }, own.about, own, null,
-        { round: laterRound(said, about?.round ?? null), investors: [...investors, ...(about?.investors ?? [])] }));
+        { round: laterRound(round, about?.round ?? null), investors: [...investors, ...(about?.investors ?? [])] }));
     });
   }
   console.log(`vc: ${hand.length} by hand, ${scanned.length} scanned, ${funded.length} in AI Funding, ${picks.length} read`);

@@ -3,7 +3,7 @@
 //   node --experimental-strip-types scripts/scan.ts ashby|greenhouse|lever [--out folder]
 import { mkdir, writeFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
-import { type Found, isLate, isStartup, MOST_OPEN, roundIn, shortName, siteOf, slugsIn } from "../src/boards.ts";
+import { type Found, isLate, isStartup, MOST_OPEN, roundIn, shortName, siteInPosts, siteOf, slugsIn } from "../src/boards.ts";
 import { type Board, boardPage, boardUrl, jobsFrom } from "../src/jobs.ts";
 import { plain } from "../src/sources.ts";
 import { each, every, json, page, send, SITE, sleep, UA } from "../src/web.ts";
@@ -95,12 +95,13 @@ async function ask(url: string): Promise<Response> {
 }
 await each(slugs, at, async (slug) => {
   const board: Board = { host, slug };
-  let jobs: ReturnType<typeof jobsFrom>;
+  let jobs: ReturnType<typeof jobsFrom>, raw = "";
   try {
     const res = await ask(boardUrl(board));
     if (res.status === 404) { dropped.gone++; return; }
     if (!res.ok) throw new Error(String(res.status));
-    jobs = jobsFrom(host, await res.json());
+    raw = await res.text();
+    jobs = jobsFrom(host, JSON.parse(raw));
   } catch (e) {
     if (/refusing/.test((e as Error).message)) throw e;
     failed++;
@@ -118,7 +119,7 @@ await each(slugs, at, async (slug) => {
   const title = plain(html.match(/<title>([^<]*)/)?.[1] ?? "").replace(/^Jobs at | Jobs$/g, "");
   const name = shortName(names.get(slug) || title || slug);
   if (!isStartup(name)) { dropped.name++; return; }
-  kept.push({ name, site: siteOf(host, html, name, jobs), board: `${host}:${slug}`, investors });
+  kept.push({ name, site: siteOf(host, html, name, jobs) || siteInPosts(raw, [name, slug]), board: `${host}:${slug}`, investors });
 });
 console.log(`${host}: kept ${kept.length}, ${kept.filter((k) => k.site).length} with a site. Left out:`, dropped, `${failed} couldn't be read`);
 if (failed > slugs.length / 10) throw new Error(`${failed} boards couldn't be read, so last week's list stays`);

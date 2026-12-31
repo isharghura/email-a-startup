@@ -7,7 +7,7 @@ import { details, docxText } from "../public/static/resume.js";
 import { kindsOf, skillsIn } from "../public/static/skills.js";
 import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
 import { boardIn, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
-import { isLate, isStartup, roundIn, shortName, siteOf, slugsIn, stageOf } from "./boards.ts";
+import { isLate, isStartup, roundIn, shortName, siteInPosts, siteOf, slugsIn, stageOf } from "./boards.ts";
 import { fundingFrom } from "./funding.ts";
 import { investorsIn } from "./investors.ts";
 import { aboutIn, iconsIn, imageType } from "./logos.ts";
@@ -281,4 +281,12 @@ test("a startup in two sources is shown once, with the address from its own doma
   const b = startup("Acme", { website: "https://www.acme.com" });
   joinSources([b], [other]);
   assert.deepEqual([b.contact, b.investors], [null, []]);
+});
+
+test("a site is found in posts only under the company's own name", () => {
+  assert.equal(siteInPosts('<a href="https://www.acuitymd.com/about">us</a> write to jobs@acuitymd.com, see https://techcrunch.com/acuitymd', ["AcuityMD"]), "https://acuitymd.com");
+  assert.equal(siteInPosts("https://www.warp.dev/blog https://warpstream.com", ["Warp"]), "https://warp.dev");
+  assert.equal(siteInPosts("We use https://notion.so and https://evernote.com", ["Eve"]), "");
+  assert.equal(siteInPosts("https://job-boards.greenhouse.io/fay/jobs/1 https://fay.health", ["Fay"]), "https://fay.health");
+  assert.equal(siteInPosts("https://withpulley.com", ["Pulley, Inc."]), "https://withpulley.com");
 });

@@ -48,9 +48,34 @@ const NOT_A_STARTUP = /\b(?:ventures?|capital|partners|vc|fund|recruit(?:ing|men
 export const isStartup = (name: string) => !NOT_A_STARTUP.test(name) && !INVESTORS.some((i) => name.replace(i.re, "").trim() === "");
 
 /** "Phylo, Inc." is Phylo to anyone writing to them. */
-export const shortName = (name: string) => name.replace(/,?\s+(?:inc|llc|ltd|corp|corporation|pbc|gmbh)\.?$/i, "").trim() || name;
+export const shortName = (name: string) => name.replace(/,?\s+(?:inc|llc|ltd|corp|corporation|pbc|gmbh)\b[.,\s]*$/i, "").trim() || name;
 
 export const hostOf = (site: string) => { try { return new URL(site).host.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const AROUND = "(?:get|join|with|try|use|go|the|my|hey|meet|team)?";
+const AFTER = "(?:ai|hq|app|labs?|health|inc|io|tech|pay|security|data|bio|careers)?";
+
+/**
+ * The site a company's posts link to or write from, under its own name. Posts also mention customers,
+ * tools and news, so any other address is ignored, and the one used most wins.
+ */
+export function siteInPosts(raw: string, names: string[]): string {
+  const keys = [...new Set(names.map((n) => squash(shortName(n))))].filter((k) => k.length > 1);
+  if (keys.length === 0) return "";
+  const like = new RegExp(`^${AROUND}(?:${keys.join("|")})${AFTER}$`);
+  const count = new Map<string, number>();
+  for (const [, host] of raw.matchAll(/(?:https?:\/\/|@|\bwww\.)((?:[a-z0-9-]+\.)+[a-z]{2,})\b/gi)) {
+    const h = host.toLowerCase().replace(/^www\./, "");
+    if (NOT_THEIRS.test(h)) continue;
+    const parts = h.split(".");
+    const root = parts.slice(/^(?:co|com)$/.test(parts.at(-2)!) && parts.length > 2 ? -3 : -2);
+    // "fay.health" and "warp.dev" are named by the whole address or by its first part.
+    if (like.test(squash(root[0])) || keys.includes(squash(root.join("")))) count.set(root.join("."), (count.get(root.join(".")) ?? 0) + 1);
+  }
+  const best = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return best ? `https://${best}` : "";
+}
 
 /** The company's own site: named by its board, or linked from its posts under its own name. */
 export function siteOf(host: Board["host"], page: string, name: string, posts: { url: string; text: string }[]): string {
