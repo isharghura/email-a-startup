@@ -9,11 +9,11 @@ export const BLANKS = {
   proud: "[The project of yours closest to what they do]",
 };
 
-export function draft({ company, job, shared, me }) {
+export function draft({ company, job, shared, me, to = "" }) {
   const skills = shared.slice(0, 3);
   const role = job?.title;
   const lines = [
-    `Hi ${company} team,`,
+    `Hi ${to || `${company} team`},`,
     sentence(me.why) || BLANKS.why,
     [sentence(me.who) || BLANKS.who, sentence(me.proud) || BLANKS.proud].join(" "),
     role && skills.length ? `Your ${role} post mentions ${list(skills)}, and I've worked with ${skills.length === 1 ? "that" : skills.length === 2 ? "both" : "all three"}.` : "",
@@ -27,8 +27,8 @@ export function draft({ company, job, shared, me }) {
 }
 
 /** The one nudge worth sending, a few days after the first email. */
-export const followUp = ({ company, job, me }) => [
-  `Hi ${company} team,`,
+export const followUp = ({ company, job, me, to = "" }) => [
+  `Hi ${to || `${company} team`},`,
   `Following up on my note about ${job ? `the ${job} role` : "working with you"}. I'm still keen. Is there a good time to talk this week?`,
   [me.name, me.link].filter(Boolean).join("\n"),
 ].filter(Boolean).join("\n\n");

@@ -3,6 +3,7 @@ import { bars, el, icon, out, people, web } from "./dom.js";
 import { draft, followUp, gmailLink, mailLink, unfinished, words } from "./draft.js";
 import { joinRaises, joinSources, match } from "./match.js";
 import { INVESTORS } from "./investors.js";
+import { firstName, guesses, ownerOf } from "./people.js";
 import { details, readResume } from "./resume.js";
 import { KINDS, skillsIn } from "./skills.js";
 
@@ -15,7 +16,7 @@ const nav = document.getElementById("nav");
 // Everything about the person stays in this one entry on their own device.
 const KEY = "emailastartup";
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } })();
-const state = { city: "any", kind: "any", backer: "any", early: false, visa: false, skills: [], off: [], me: {}, proud: "", sent: {}, saved: {}, hidden: {}, ...saved };
+const state = { city: "any", kind: "any", backer: "any", early: false, visa: false, skills: [], off: [], me: {}, proud: "", sent: {}, saved: {}, hidden: {}, bounced: {}, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* Private windows can refuse. */ } };
 
 let startups = [];
@@ -35,6 +36,8 @@ const textButton = (text, onclick) => el("button", { type: "button", class: "lin
 const go = (to) => { location.hash = to; };
 const find = (id) => ids.get(id);
 const search = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+/** The people who run it: founders it names itself, or the officers in its SEC filing. */
+const runBy = (s) => s.founders ?? s.raised?.people ?? [];
 const linkedin = (q) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`;
 const active = () => state.skills.filter((k) => !state.off.includes(k));
 const want = () => ({ city: state.city, kind: state.kind, backer: state.backer, early: state.early, visa: state.visa, skills: active() });
@@ -252,7 +255,7 @@ function sentCard([id, e]) {
   const set = (change) => { if (change) Object.assign(e, change); else delete state.sent[id]; save(); render(); };
   const due = dueOn(e);
   const late = isDue(e);
-  const text = followUp({ company: e.name, job: e.job, me: state.me });
+  const text = followUp({ company: e.name, job: e.job, me: state.me, to: e.first });
   const date = due.toISOString().slice(0, 10).replace(/-/g, "");
   const next = new Date(due.getTime() + DAY).toISOString().slice(0, 10).replace(/-/g, "");
   const calendar = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`Follow up with ${e.name}`)}&dates=${date}/${next}`;
@@ -265,7 +268,10 @@ function sentCard([id, e]) {
       late && out(gmailLink(e.to, `Re: ${e.subject ?? e.name}`, text), { class: "button main", onclick: () => set({ followed: true }) }, "Write follow-up"),
       button("They replied", () => set({ replied: true })),
       !late && !e.followed && out(calendar, { class: "button" }, "Remind me")),
-    textButton("Remove", () => set(null)));
+    el("div", { class: "row between" }, textButton("Remove", () => set(null)),
+      e.guess && !e.replied && !e.followed && find(id) && textButton("It bounced, try another address", () => {
+        (state.bounced[id] ??= []).push(e.to); delete state.sent[id]; save(); go(`write/${id}`);
+      })));
 }
 
 function sentList() {
@@ -294,6 +300,9 @@ function company(id) {
   const home = s.website && web(s.website) ? new URL(s.website).host.replace(/^www\./, "") : "";
   return [back(), el("div", { class: "head" }, logo(s), el("h1", { tabindex: -1 }, s.name)), el("p", {}, s.what), facts(s, n),
     el("div", { class: "links" }, home && out(s.website, {}, home), out(s.link, {}, { yc: "Y Combinator page", hn: "Hacker News post", vc: "All their jobs" }[s.source]), s.raised && out(s.raised.link, {}, "SEC filing")),
+    el("div", { class: "links" }, runBy(s).length > 0
+      ? [el("b", {}, "Run by"), runBy(s).map((n) => out(linkedin(`${n} ${s.name}`), {}, n))]
+      : out(linkedin(`founder ${s.name}`), {}, "Find a founder on LinkedIn")),
     s.investors.length > 0 && el("p", {}, el("b", {}, "Backed by "), s.investors.join(", ")),
     s.visa === "yes" && el("p", { class: "yes" }, "Says it sponsors visas"),
     s.visa === "no" && el("p", { class: "due" }, "A job post rules out visa sponsorship"),
@@ -312,6 +321,31 @@ function write(id) {
   if (!s) return [back(), empty("That startup isn't on the list any more.")];
   const { jobs, shared } = rowFor(s);
   const site = jobs[0]?.url || s.website || s.link;
+
+  // Who it goes to decides the address, the greeting and which buttons make sense.
+  const ANYONE = "someone";
+  const people = runBy(s);
+  const owner = s.contact && ownerOf(s.contact, people);
+  const others = people.filter((n) => n !== owner);
+  const bounced = state.bounced[s.id] ?? [];
+  const who = el("select", { id: "to", onchange: () => { pick(); update(); if (who.value === ANYONE) person.focus(); } },
+    s.contact && el("option", { value: "" }, `${owner ?? s.contact}${owner ? `, ${s.contact}` : ""}`),
+    others.map((n) => el("option", { value: n }, n)),
+    el("option", { value: ANYONE }, "Someone else"));
+  if (bounced.length && others.length) who.value = others.find((n) => guesses(n, s.website).some((g) => !bounced.includes(g))) ?? ANYONE;
+  const person = el("input", { type: "text", id: "person", autocomplete: "off", placeholder: "Jane Doe", oninput: () => { pick(); update(); } });
+  const personBox = el("div", {}, el("label", { class: "field" }, "Their name", person),
+    el("p", { class: "note find" }, out(linkedin(`founder ${s.name}`), {}, "Find a founder on LinkedIn"), " and type their name here."));
+  const address = el("select", { id: "address", "aria-label": "Their address", onchange: () => update() });
+  const toLine = el("p", {}, el("span", {}, "To"), s.contact && el("b", {}, s.contact), address);
+  const guessed = el("p", { class: "note" });
+  const name = () => (who.value === ANYONE ? person.value.trim() : who.value || owner || "");
+  const posted = () => who.value === "" && Boolean(s.contact);
+  const to = () => (posted() ? s.contact : address.value || null);
+  function pick() {
+    const options = posted() || s.noMail ? [] : guesses(name(), s.website).filter((g) => !bounced.includes(g));
+    address.replaceChildren(...options.map((g) => el("option", { value: g }, g)));
+  }
   let why = "";
   let edited = false;
 
@@ -328,14 +362,14 @@ function write(id) {
   const again = textButton("Undo my edits", () => { edited = false; update(); });
   const gmail = el("a", { id: "gmail", class: "button main wide", target: "_blank", rel: "noopener", onclick: (e) => (blocked() ? e.preventDefault() : asked()) }, "Open in Gmail");
   const mail = el("a", { id: "mail", class: "button wide", onclick: (e) => (blocked() ? e.preventDefault() : asked()) }, "Open in my mail app");
-  const copy = el("button", { type: "button", id: "copy", class: `button wide${s.contact ? "" : " main"}`, onclick: async () => {
+  const copy = el("button", { type: "button", id: "copy", class: "button wide", onclick: async () => {
     if (blocked()) return;
     try { await navigator.clipboard.writeText(body.value); copy.textContent = "Copied"; } catch { body.select(); copy.textContent = "Copy it by hand, it's selected"; }
     asked();
   } }, "Copy message");
   const did = el("div", { class: "did", hidden: true }, el("b", {}, "Did you send it?"), el("div", { class: "row" },
     button("Yes, I sent it", () => {
-      state.sent[s.id] = { name: s.name, to: s.contact, subject: subject.value, job: jobs[Number(job.value)]?.title ?? null, at: new Date().toISOString() };
+      state.sent[s.id] = { name: s.name, to: to(), first: firstName(name()), guess: !posted() && Boolean(to()), subject: subject.value, job: jobs[Number(job.value)]?.title ?? null, at: new Date().toISOString() };
       save(); go("sent");
     }), button("Not yet", () => { did.hidden = true; })));
   const asked = () => { did.hidden = false; did.scrollIntoView({ block: "nearest" }); };
@@ -351,7 +385,7 @@ function write(id) {
   function update() {
     if (!edited) {
       const j = jobs[Number(job.value)];
-      const d = draft({ company: s.name, job: j, shared: j ? j.shared : shared, me: { ...state.me, why } });
+      const d = draft({ company: s.name, job: j, shared: j ? j.shared : shared, me: { ...state.me, why }, to: firstName(name()) });
       subject.value = d.subject;
       body.value = d.body;
     }
@@ -362,8 +396,18 @@ function write(id) {
     const blank = unfinished(body.value);
     missing.textContent = blank ? "Fill in the parts in [brackets] before you send it." : "";
     missing.hidden = !blank;
-    gmail.href = gmailLink(s.contact, subject.value, body.value);
-    mail.href = mailLink(s.contact, subject.value, body.value);
+    const at = to();
+    gmail.href = gmailLink(at, subject.value, body.value);
+    mail.href = mailLink(at, subject.value, body.value);
+    gmail.hidden = mail.hidden = toLine.hidden = !at;
+    copy.classList.toggle("main", !at);
+    address.hidden = posted();
+    const written = toLine.querySelector("b");
+    if (written) written.hidden = !posted();
+    personBox.hidden = who.value !== ANYONE;
+    guessed.hidden = posted() || !at;
+    guessed.replaceChildren(...(at ? ["This address is a guess from their name. In Gmail, tap it: if their photo shows up, it's real. ", out(search(`"${name()}" "@${at.split("@")[1]}"`), {}, "Search the web for it"), "."] : []));
+    ways.hidden = Boolean(at);
     for (const b of [gmail, mail, copy]) b.setAttribute("aria-disabled", String(blank));
   }
 
@@ -374,25 +418,30 @@ function write(id) {
     field("proud", "Your project closest to theirs", "I built a..."),
     field("link", "Your site, GitHub or LinkedIn", "https://", { type: "url", autocomplete: "url" }));
 
+  const ways = el("div", {}, el("p", {}, s.website && !s.noMail ? "Add a name above to get an address, or paste your message in one of these:" : "We couldn't work out an address. Paste your message in one of these:"),
+    el("ul", { class: "ways" },
+      people.map((n) => el("li", {}, out(linkedin(`${n} ${s.name}`), {}, `Message ${n} on LinkedIn`))),
+      people.length === 0 && el("li", {}, out(linkedin(`founder ${s.name}`), {}, "Message a founder on LinkedIn")),
+      el("li", {}, out(site, {}, jobs[0]?.url ? "Apply through the job post" : "Use the form on their site")),
+      s.source !== "vc" && el("li", {}, out(s.link, {}, s.source === "yc" ? "See who the founders are on YC" : "Reply on Hacker News"))));
+
   const nodes = [back(), ...page(`Email ${s.name}`),
+    (s.contact || others.length > 0) && el("label", { class: "field" }, "Who's it to?", who),
+    personBox,
     field("why", "What caught your eye?", "I tried your demo and..."),
     el("p", { class: "note" }, "Be specific. ", out(s.website || s.link, {}, "Look at their site"), " first."),
     jobs.length > 0 && el("label", { class: "field" }, "Which job?", job),
     you,
     el("div", { class: "mail" },
-      s.contact && el("p", {}, el("span", {}, "To"), el("b", {}, s.contact)),
+      toLine,
       el("label", {}, el("span", {}, "Subject"), subject),
       body),
+    guessed,
     el("div", { class: "row between" }, count, again),
     missing,
-    s.contact
-      ? el("div", {}, gmail, mail, copy)
-      : [copy, el("p", {}, "They haven't posted an email address. Paste your message in one of these:"),
-        el("ul", { class: "ways" },
-          el("li", {}, out(linkedin(`founder ${s.name}`), {}, "Message a founder on LinkedIn")),
-          el("li", {}, out(site, {}, jobs[0]?.url ? "Apply through the job post" : "Use the form on their site")),
-          s.source !== "vc" && el("li", {}, out(s.link, {}, s.source === "yc" ? "See who the founders are on YC" : "Reply on Hacker News")))],
+    el("div", {}, gmail, mail, copy), ways,
     did];
+  pick();
   update();
   return nodes;
 }
@@ -401,7 +450,7 @@ function write(id) {
 
 const footer = () => el("footer", {},
   el("p", {}, "Startups come from ", out("https://github.com/yc-oss/api", {}, "a public copy of Y Combinator's directory"), ", ", out("https://news.ycombinator.com/submitted?id=whoishiring", {}, "Hacker News hiring threads"), ", SEC filings, and public job boards listed by ", out("https://datahub.io/lastroundai-hiring-data/lastroundai-hiring-data/ats-directory", {}, "LastRound AI"), " and ", out("https://commoncrawl.org", {}, "Common Crawl"), ". Jobs and logos come from each company's own pages. Investors and rounds come from there or from ", out("https://aifunding.me", {}, "AI Funding"), ". Updated daily, but check the post before you write."),
-  el("p", {}, "Email addresses are only ones a company posted itself. This site can't send email for you."));
+  el("p", {}, "Founders' names come from their own pages or AI Funding. An address is either one the company posted or marked as a guess. This site can't send email for you."));
 
 const TABS = [["", "find", "Find"], ["raised", "raised", "Just raised"], ["saved", "saved", "Saved"], ["sent", "sent", "Sent"]];
 

@@ -9,6 +9,7 @@ import { type Board, boardIn, boardPage, boardUrl, fundedIn, introIn, job, jobLi
 import { type Funding, funding } from "../src/funding.ts";
 import { investorsIn } from "../src/investors.ts";
 import { aboutIn, iconsIn, imageType } from "../src/logos.ts";
+import { aboutLink, addressIn, foundersInData, foundersInPosts, foundersOnPage, together } from "../src/people.ts";
 import { disallowed } from "../src/robots.ts";
 import { fromHn, fromYc, plain, type HnPost, type YcCompany } from "../src/sources.ts";
 import type { Job, Listing, Raise, Startup } from "../src/types.ts";
@@ -27,7 +28,7 @@ const out = outAt >= 0 ? args.splice(outAt, 2)[1] : null;
 const wanted = args.length ? args : ["yc", "vc", "hn", "raises"];
 
 type Found = ReturnType<typeof job>;
-interface Own { jobs: Found[]; careers: string; about: string; logo: boolean; board?: Board | null }
+interface Own { jobs: Found[]; careers: string; about: string; logo: boolean; board?: Board | null; founders?: string[]; pages?: string; noMail?: boolean }
 interface Logo { id: string; type: string; data: string }
 const logos: Logo[] = [];
 
@@ -46,8 +47,17 @@ async function keepLogo(id: string, urls: string[]): Promise<boolean> {
   return false;
 }
 
+/** Whether a site's domain has no mail server at all. Unsure counts as fine. */
+async function cantReceive(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?type=MX&name=${new URL(url).host.replace(/^www\./, "")}`, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(5_000) });
+    const answer = await res.json() as { Status: number; Answer?: { type: number }[] };
+    return answer.Status === 0 && !answer.Answer?.some((a) => a.type === 15);
+  } catch { return false; }
+}
+
 /** What a startup's own site says: its logo, its description, and jobs from a job board or careers page. */
-async function ownSite(id: string, website: string, known: Board | null = null): Promise<Own> {
+async function ownSite(id: string, name: string, website: string, known: Board | null = null): Promise<Own> {
   const own: Own = { jobs: known ? await fromBoard(known) : [], careers: "", about: "", logo: false };
   let origin: string;
   try { origin = new URL(website).origin; } catch { return own; }
@@ -59,6 +69,14 @@ async function ownSite(id: string, website: string, known: Board | null = null):
   own.logo = await keepLogo(id, (home ? iconsIn(home.html, home.url) : [`${origin}/apple-touch-icon.png`, `${origin}/favicon.ico`]).filter(allowed));
   if (!home) return own;
   own.about = plain(aboutIn(home.html));
+  const team = aboutLink(home.html, home.url);
+  const [teamPage, noMail] = await Promise.all([team && allowed(team) ? page(team) : null, cantReceive(home.url)]);
+  const listed = together(foundersInData(home.html, name), teamPage ? foundersInData(teamPage.html, name) : []);
+  const shown = teamPage ? foundersOnPage(teamPage.html, name) : [];
+  // When the site names a founder in its data, a page that leaves them out is showing someone else's.
+  own.founders = listed.length && together(listed, shown).length === listed.length + shown.length ? listed : together(listed, shown);
+  own.pages = `${home.html}\n${teamPage?.html ?? ""}`;
+  own.noMail = noMail;
   if (known) return own;
   let board = boardIn(home.html);
   let careersPage: { url: string; html: string } | null = null;
@@ -70,6 +88,7 @@ async function ownSite(id: string, website: string, known: Board | null = null):
     if (careersPage) {
       board = boardIn(careersPage.html);
       own.careers = readable(careersPage.html);
+      own.pages += careersPage.html;
     }
   }
   own.board = board;
@@ -108,13 +127,6 @@ async function fromBoard(board: Board, keep = false): Promise<Found[]> {
   } catch { return []; }
 }
 
-/** Role inboxes a company put on its own careers page. A person's address there is left alone. */
-function inboxIn(text: string, website: string): string | null {
-  const host = (() => { try { return new URL(website).host.replace(/^www\./, ""); } catch { return ""; } })();
-  const hits = text.match(/[\w.+-]+@[\w-]+(?:\.[a-z]{2,})+/gi) ?? [];
-  return hits.map((e) => e.toLowerCase()).find((e) => e.endsWith(`@${host}`) && /^(jobs?|careers?|hiring|talent|recruiting|people|join|work|founders?|team|hello|hi|contact)@/.test(e)) ?? null;
-}
-
 const short = (s: string) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length <= 170 ? t : `${t.slice(0, 167).replace(/\s+\S*$/, "")}...`;
@@ -133,14 +145,17 @@ const small = (jobs: Found[], round: string | null) => jobs.length <= MOST_OPEN 
 /** A job as the page gets it. The usual answers are left out, since there are thousands of these. */
 const sent = ({ investors, text, early, senior, visa, ...j }: Found): Job => ({ ...j, ...(early && { early }), ...(senior && { senior }), ...(visa && { visa }) });
 
-const listing = (s: Startup, what: string, own: Own, contact: string | null, more: { round?: string | null; investors?: string[] } = {}): Listing => {
+const listing = (s: Startup, what: string, own: Own, contact: string | null, more: { round?: string | null; investors?: string[]; founders?: string[] } = {}): Listing => {
+  const founders = together(more.founders ?? [], own.founders ?? [], foundersInPosts([...(s.source === "hn" ? [s.text] : []), ...own.jobs.map((j) => j.text)]));
   const said = `${s.source === "hn" ? s.text : ""}\n${own.careers}`;
   return {
     id: s.id, name: s.name, source: s.source, link: s.link, website: s.website,
     what: short(what), cities: s.cities, when: s.when, age: s.ageMonths, team: s.teamSize,
-    hiring: s.hiring || own.jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : more.round ?? null, contact,
+    hiring: s.hiring || own.jobs.length > 0, funded: s.source === "hn" ? fundedIn(s.text) : more.round ?? null,
+    contact: contact ?? addressIn(own.pages ?? "", s.website, founders),
     investors: [...new Set([...(s.source === "yc" ? ["Y Combinator"] : []), ...investorsIn(said), ...own.jobs.flatMap((j) => j.investors), ...(more.investors ?? [])])],
     open: own.jobs.length, logo: own.logo, visa: visaIn(said), skills: skillsIn(s.text),
+    ...(founders.length && { founders }), ...(own.noMail && { noMail: true as const }),
     jobs: trim(own.jobs).map(sent),
   };
 };
@@ -150,9 +165,9 @@ async function yc(): Promise<Listing[]> {
   const picked = all.map((c) => ({ c, s: fromYc(c, now) })).filter(({ s }) => s.ageMonths <= MAX_AGE_MONTHS && s.cities.length > 0);
   const rows: Listing[] = [];
   await each(picked, 40, async ({ c, s }) => {
-    const own = await ownSite(s.id, s.website);
+    const own = await ownSite(s.id, s.name, s.website);
     if (!small(own.jobs, null)) return;
-    rows.push(listing(s, c.one_liner || c.long_description, own, inboxIn(own.careers, s.website)));
+    rows.push(listing(s, c.one_liner || c.long_description, own, null));
   });
   return rows;
 }
@@ -204,7 +219,7 @@ async function vc(): Promise<Listing[]> {
         about = bySite.get(hostOf(site));
       }
       if (about?.late) return;
-      const own = site ? await ownSite(id, site, board) : { jobs: await fromBoard(board!), careers: "", about: "", logo: false };
+      const own = site ? await ownSite(id, name, site, board) : { jobs: await fromBoard(board!), careers: "", about: "", logo: false };
       const found = board ?? own.board;
       if (found) {
         if (!board && boards.has(boardKey(found))) return;
@@ -216,14 +231,30 @@ async function vc(): Promise<Listing[]> {
       own.about ||= introIn(name, own.jobs.map((j) => j.text));
       if (!own.about) return;
       rows.push(listing({ id, name, source: "vc", link: found ? boardPage(found) : site, website: site, text: own.about, cities, when: "", ageMonths: 0, teamSize: null, hiring: true, contact: null }, own.about, own, null,
-        { round: laterRound(round, about?.round ?? null), investors: [...investors, ...(about?.investors ?? [])] }));
+        { round: laterRound(round, about?.round ?? null), investors: [...investors, ...(about?.investors ?? [])], founders: about?.founders }));
     });
   }
   console.log(`vc: ${hand.length} by hand, ${scanned.length} scanned, ${funded.length} in AI Funding, ${picks.length} read`);
   return rows;
 }
 
+/** Names of companies on the stock market, from the SEC's own list. Big companies post on Hacker News too. */
+async function publicCompanies(): Promise<Set<string>> {
+  const contact = process.env.SEC_CONTACT?.trim();
+  if (!contact) return new Set();
+  try {
+    const res = await fetch("https://www.sec.gov/files/company_tickers.json", { headers: { "user-agent": `Email a Startup ${contact}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(String(res.status));
+    return new Set(Object.values(await res.json() as Record<string, { title: string }>).map((c) => nameKey(c.title)));
+  } catch (e) {
+    console.error(`hn: public companies weren't left out, ${(e as Error).message}`);
+    return new Set();
+  }
+}
+
 async function hn(): Promise<Listing[]> {
+  const listed = await publicCompanies();
+  let left = 0;
   const threads = await json<{ hits: { title: string; objectID: string }[] }>("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=9");
   const rows: Listing[] = [];
   const seen = new Set<string>();
@@ -234,6 +265,7 @@ async function hn(): Promise<Listing[]> {
       const s = fromHn(p, month, age);
       const key = s?.name.toLowerCase();
       if (!s || !key || s.cities.length === 0 || seen.has(key)) return [];
+      if (listed.has(nameKey(s.name))) { left++; return []; }
       seen.add(key);
       return [s];
     });
@@ -243,11 +275,12 @@ async function hn(): Promise<Listing[]> {
       const board = inPost.length ? null : boardIn(s.text);
       const jobs = board ? await fromBoard(board) : inPost;
       if (!small(jobs, roundIn([s.text]))) return;
-      // Only the logo is wanted from their site. The post already says the rest.
-      const { logo } = s.website ? await ownSite(s.id, new URL(s.website).origin, NO_BOARD) : { logo: false };
-      rows.push(listing(s, pitch(s.text), { jobs, careers: "", about: "", logo }, s.contact));
+      // Only the logo and founders are wanted from their site. The post already says the rest.
+      const site: Partial<Own> = s.website ? await ownSite(s.id, s.name, new URL(s.website).origin, NO_BOARD) : {};
+      rows.push(listing(s, pitch(s.text), { ...site, jobs, careers: "", about: "", logo: site.logo ?? false }, s.contact));
     });
   }
+  console.log(`hn: ${left} public companies left out`);
   return rows;
 }
 
@@ -318,7 +351,7 @@ await Promise.all(Object.entries({ yc, vc, hn, raises }).filter(([name]) => want
     // A half-empty answer means a source changed or broke, so the site keeps yesterday's.
     if (name !== "raises") {
       const l = rows as Listing[];
-      console.log(`${name}: ${l.length} startups, ${l.filter((r) => r.jobs.length).length} with jobs, ${l.filter((r) => r.contact).length} with an address, ${l.filter((r) => r.logo).length} with a logo, ${l.filter((r) => r.investors.length).length} with an investor`);
+      console.log(`${name}: ${l.length} startups, ${l.filter((r) => r.jobs.length).length} with jobs, ${l.filter((r) => r.contact).length} with an address, ${l.filter((r) => r.founders).length} with a founder, ${l.filter((r) => r.logo).length} with a logo, ${l.filter((r) => r.investors.length).length} with an investor`);
     }
     if (rows.length < LEAST[name]) throw new Error(`only ${rows.length} found`);
     if (out) {

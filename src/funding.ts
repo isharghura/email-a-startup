@@ -3,8 +3,8 @@ import { INVESTORS } from "../public/static/investors.js";
 import { hostOf, isLate, laterRound, stageOf } from "./boards.ts";
 import { every, json } from "./web.ts";
 
-export interface Funding { slug: string; name: string; site: string; round: string | null; late: boolean; investors: string[] }
-interface Company { slug: string; name: string; websiteUrl: string | null }
+export interface Funding { slug: string; name: string; site: string; round: string | null; late: boolean; investors: string[]; founders: string[] }
+interface Company { slug: string; name: string; websiteUrl: string | null; founderName?: string | null }
 interface Round { companySlug: string; stage: string | null; investors: { name: string }[] }
 
 /** Accel-KKR is a different firm from Accel. */
@@ -20,7 +20,7 @@ export function fundingFrom(companies: Company[], rounds: Round[]): Funding[] {
     const mine = by.get(c.slug) ?? [];
     const stages = mine.map((r) => stageOf(r.stage));
     const round = stages.filter((s) => s !== "Late").reduce(laterRound, null);
-    return { slug: c.slug, name: c.name, site: c.websiteUrl!, round, late: stages.includes("Late") || isLate(round), investors: knownIn(mine.flatMap((r) => r.investors.map((i) => i.name))) };
+    return { slug: c.slug, name: c.name, site: c.websiteUrl!, round, late: stages.includes("Late") || isLate(round), investors: knownIn(mine.flatMap((r) => r.investors.map((i) => i.name))), founders: (c.founderName ?? "").split(/,? and | & |, /).map((n) => n.trim()).filter((n) => n.includes(" ")) };
   });
 }
 

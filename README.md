@@ -29,7 +29,15 @@ Investors are shown when the company names them in its own job posts or careers 
 
 New startups are found by the scan. To add one by hand, put its name, site and Ashby, Greenhouse or Lever board in `data/startups.json`. Check that the board belongs to the same company, since common names get reused.
 
-`robots.txt` is respected, and Y Combinator's job pages are linked but not read. Email addresses only come from job posts and careers pages. None are guessed.
+`robots.txt` is respected, and Y Combinator's job pages are linked but not read.
+
+## Who to write to
+
+Founders' names come from a company's own about or team page, its job posts, or AI Funding (`src/people.ts`). When none are named, the page links to a LinkedIn search and takes a typed name.
+
+An address a company posts on its own site or in a job post is always preferred: a founder's, or an inbox such as `founders@` or `jobs@`. Other staff addresses are ignored. Without one, the browser works out likely addresses from the founder's name and the company's domain, starting with `first@`. These are marked as guesses, never stored on the server, and left out when the domain has no mail server. There's no check that the mailbox exists. An address that bounces can be swapped for the next one from the Sent tab.
+
+GitHub, LinkedIn and Gravatar aren't used to find addresses, since their terms forbid it for unsolicited email.
 
 ## Matching
 
@@ -39,9 +47,10 @@ New startups are found by the scan. To add one by hand, put its name, site and A
 
 - A skill missing from the list can't be matched.
 - Startups whose jobs can't be read rank below the ones that can.
-- Hacker News posts include some large companies.
+- Hacker News posts include some large private companies. Public ones are left out using the SEC's list.
 - A startup that never names its investors, and isn't in AI Funding, isn't found.
 - An older company with few open jobs can get in when its round isn't known.
+- Founder names are missing for companies whose team page needs JavaScript to load.
 - Scanned PDFs have no text to read, so the resume has to be pasted.
 
 ## Development

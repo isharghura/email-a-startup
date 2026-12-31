@@ -87,6 +87,7 @@ export function joinSources(...lists) {
     if (!own || (own !== domain && own !== host(s.website))) continue;
     if (domain === own) first.contact ??= s.contact;
     first.funded ??= s.funded;
+    first.founders ??= s.founders;
     first.investors = [...new Set([...first.investors, ...s.investors])];
   }
   return { startups: [...byName.values()], ids };

@@ -67,6 +67,10 @@ export interface Listing {
   open: number;
   logo: boolean;
   skills: string[];
+  /** Founders the company names itself, or AI Funding lists. */
+  founders?: string[];
+  /** Set when the domain can't receive email, so there's no point working out an address. */
+  noMail?: true;
   jobs: Job[];
 }
 

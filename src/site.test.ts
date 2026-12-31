@@ -8,6 +8,8 @@ import { kindsOf, skillsIn } from "../public/static/skills.js";
 import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
 import { boardIn, fundedIn, introIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
 import { isLate, isStartup, roundIn, shortName, siteInPosts, siteOf, slugsIn, stageOf } from "./boards.ts";
+import { addressIn, foundersInData, foundersInPosts, foundersOnPage, together } from "./people.ts";
+import { guesses, ownerOf } from "../public/static/people.js";
 import { fundingFrom } from "./funding.ts";
 import { investorsIn } from "./investors.ts";
 import { aboutIn, iconsIn, imageType } from "./logos.ts";
@@ -248,9 +250,9 @@ test("rounds from the funding database are put in the same words", () => {
 });
 
 test("a company in the funding database keeps its highest round and known investors", () => {
-  const company = { slug: "a", name: "A", websiteUrl: "https://www.a.com" };
+  const company = { slug: "a", name: "A", websiteUrl: "https://www.a.com", founderName: "Jane Doe and John Roe" };
   const round = (stage: string, ...names: string[]) => ({ companySlug: "a", stage, investors: names.map((name) => ({ name })) });
-  assert.deepEqual(fundingFrom([company], [round("Seed", "Andreessen Horowitz"), round("Series A", "Accel-KKR", "Somebody")]), [{ slug: "a", name: "A", site: "https://www.a.com", round: "Series A", late: false, investors: ["a16z"] }]);
+  assert.deepEqual(fundingFrom([company], [round("Seed", "Andreessen Horowitz"), round("Series A", "Accel-KKR", "Somebody")]), [{ slug: "a", name: "A", site: "https://www.a.com", round: "Series A", late: false, investors: ["a16z"], founders: ["Jane Doe", "John Roe"] }]);
   assert.equal(fundingFrom([company], [round("Series B", "Accel"), round("IPO")])[0].late, true);
 });
 
@@ -289,4 +291,41 @@ test("a site is found in posts only under the company's own name", () => {
   assert.equal(siteInPosts("We use https://notion.so and https://evernote.com", ["Eve"]), "");
   assert.equal(siteInPosts("https://job-boards.greenhouse.io/fay/jobs/1 https://fay.health", ["Fay"]), "https://fay.health");
   assert.equal(siteInPosts("https://withpulley.com", ["Pulley, Inc."]), "https://withpulley.com");
+});
+
+test("founders are read from a team page, not from customer quotes", () => {
+  const html = "<div><h3>Karan Goel</h3><p>Co-Founder &amp; CEO</p></div><div><h3>Duco van Lanschot</h3><p>Co-founder</p></div><div><h3>Pat Smith</h3><p>Head of Sales</p></div><div><p>Aaron Levie</p><p>Co-founder & CEO, Box</p></div><h2>Meet Our</h2><p>Founders</p>";
+  assert.deepEqual(foundersOnPage(html, "Cartesia"), ["Karan Goel", "Duco van Lanschot"]);
+  assert.deepEqual(foundersInData('{"founder":[{"@type":"Person","name":"Jane Doe"},{"name":"Stanford University"},{"name":"Acme"},{"name":"Book Demo"}]}', "Acme"), ["Jane Doe"]);
+});
+
+test("founders are read from job posts, not investors or old bosses", () => {
+  assert.deepEqual(foundersInPosts(["Acme was founded in 2023 by Jane Doe and John Roe. You'll report to our CEO, Jane Doe."]), ["Jane Doe", "John Roe"]);
+  assert.deepEqual(foundersInPosts(["Backed by angels including the founder Elad Gil.", "Founded by Stanford Researchers.", "Our customers love the CEO Pat Smith."]), []);
+  assert.deepEqual(together(["Jérémy Marciacq"], ["Jeremy Marciacq", "Jane Doe"]), ["Jérémy Marciacq", "Jane Doe"]);
+});
+
+test("a published address is a founder's or an inbox meant for this", () => {
+  const page = 'privacy@acme.com <a href="mailto:hello@acme.com"> pat@acme.com jobs@other.com';
+  assert.equal(addressIn(page, "https://www.acme.com", []), "hello@acme.com");
+  assert.equal(addressIn(`${page} jane@acme.com`, "https://www.acme.com", ["Jane Doe"]), "jane@acme.com");
+  assert.equal(addressIn("privacy@acme.com pat@acme.com", "https://acme.com", ["Jane Doe"]), null);
+});
+
+test("addresses are worked out from a name, likeliest first", () => {
+  assert.deepEqual(guesses("Jérémy O’Reilly", "https://www.acme.com/about"), ["jeremy@acme.com", "jeremy.oreilly@acme.com", "jeremyoreilly@acme.com", "joreilly@acme.com"]);
+  assert.deepEqual(guesses("Jane", "https://acme.com"), ["jane@acme.com"]);
+  assert.deepEqual([guesses("", "https://acme.com"), guesses("Jane Doe", "")], [[], []]);
+  assert.equal(ownerOf("jane@acme.com", ["John Roe", "Jane Doe"]), "Jane Doe");
+  assert.equal(ownerOf("jobs@acme.com", ["Jane Doe"]), null);
+  assert.ok(draft({ company: "Acme", shared: [], me: {}, to: "Jane" }).body.startsWith("Hi Jane,"));
+});
+
+test("other companies' founders and stray words aren't taken for founders", () => {
+  assert.deepEqual(foundersInPosts(["We're backed by Peter Fenton (Benchmark), Gustav Söderström (CEO, Spotify), and only hire the best."]), []);
+  assert.deepEqual(foundersInPosts(["Afore Capital, Worklife Capital, Guillermo Rauch (CEO/Founder @ Vercel), Scott Belsky (CPO @ Adobe)"]), []);
+  assert.deepEqual(foundersInPosts(["You'll work directly with the Co-Founders, Hiring Managers, and engineers.", "Hey, I'm Tom, the founder and CEO of Svix"]), []);
+  assert.deepEqual(foundersInPosts(["You'll report to Eli Wachs, our co-founder and CEO.", "- Anton Lin, Co-Founder, CTO:", "Shachar Hirshberg (CEO) led Amazon GuardDuty"]), ["Eli Wachs", "Anton Lin", "Shachar Hirshberg"]);
+  assert.deepEqual(foundersOnPage("<p>Read more</p><h4>Arvid Lunnemark</h4><p>Founder</p><p>Read more</p>", "WorkOS"), []);
+  assert.deepEqual(together(["Daniel Katzman", "OO Robert Qiu"].slice(0, 1), ["Dan Katzman", "Dave Yaffe"], ["David Yaffe", "Imad Mokadem", "Amin Mokadem"]), ["Daniel Katzman", "Dave Yaffe", "Imad Mokadem", "Amin Mokadem"]);
 });
