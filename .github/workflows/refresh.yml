@@ -4,6 +4,14 @@ on:
   schedule:
     - cron: "23 10 * * *"
   workflow_dispatch:
+    inputs:
+      feed:
+        description: Only this one
+        type: choice
+        options: ["", yc, hn, raises]
+      days:
+        description: Days of SEC filings to read
+        type: string
 
 jobs:
   refresh:
@@ -14,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        feed: [yc, hn, raises]
+        feed: ${{ fromJSON(inputs.feed && format('["{0}"]', inputs.feed) || '["yc","hn","raises"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -24,4 +32,5 @@ jobs:
         env:
           REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          DAYS: ${{ inputs.days }}
           SITE: https://justraisin.pages.dev

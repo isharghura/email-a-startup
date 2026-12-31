@@ -1,5 +1,6 @@
 // Collects everything the site shows and sends it there. GitHub runs this once a day.
 //   node --experimental-strip-types scripts/refresh.ts [yc] [hn] [raises] [--out folder]
+// DAYS sets how far back to read SEC filings.
 // With --out it writes files and sends nothing.
 import { mkdir, writeFile } from "node:fs/promises";
 import { filingsIn, raiseFrom, xmlUrl } from "../src/formd.ts";
@@ -154,17 +155,17 @@ async function raises(): Promise<Raise[] | null> {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim())) throw new Error("SEC_CONTACT isn't an email address, so nothing was asked of the SEC");
   const headers = { "user-agent": `Just Raisin ${contact.trim()}` };
   let next = 0;
-  // The SEC allows 10 a second. This stays at 5.
+  // The SEC allows 10 a second. This stays at 7.
   const sec = async (url: string) => {
     const wait = Math.max(0, next - Date.now());
-    next = Math.max(next, Date.now()) + 200;
+    next = Math.max(next, Date.now()) + 143;
     await new Promise((r) => setTimeout(r, wait));
     return fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
   };
   const day = (ago: number) => new Date(now.getTime() - ago * 86_400_000).toISOString().slice(0, 10);
   const known: Raise[] = out ? [] : (await json<{ raises: Raise[] }>(`${SITE}/api/startups`)).raises;
   // The first run reads the whole period. After that a week is enough to catch late lists.
-  const span = known.length ? 7 : RAISE_DAYS;
+  const span = Math.min(RAISE_DAYS, Number(process.env.DAYS) || (known.length ? 7 : RAISE_DAYS));
   const kept = new Map(known.filter((r) => r.date >= day(RAISE_DAYS)).map((r) => [r.id, r]));
   let read = 0, lists = 0, failed = 0;
   for (let ago = span; ago >= 0; ago--) {
@@ -174,7 +175,7 @@ async function raises(): Promise<Raise[] | null> {
     const res = await sec(`https://www.sec.gov/Archives/edgar/daily-index/${d.slice(0, 4)}/QTR${quarter}/form.${d.replace(/-/g, "")}.idx`);
     if (!res.ok) continue; // Holidays, and today before the list is out.
     lists++;
-    await each(filingsIn(await res.text()), 4, async (f) => {
+    await each(filingsIn(await res.text()), 6, async (f) => {
       try {
         const xml = await sec(xmlUrl(f));
         if (!xml.ok) throw new Error(`${xml.status}`);
