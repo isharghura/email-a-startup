@@ -11,8 +11,8 @@ import type { Job, Listing, Raise, Startup } from "../src/types.ts";
 import { CITIES } from "../public/static/cities.js";
 import { skillsIn } from "../public/static/skills.js";
 
-const SITE = process.env.SITE ?? "https://justraisin.pages.dev";
-const UA = `justraisin/1.0 (+${SITE})`;
+const SITE = process.env.SITE ?? "https://founderskeepers.pages.dev";
+const UA = `founderskeepers/1.0 (+${SITE})`;
 const MAX_AGE_MONTHS = 13;
 const RAISE_DAYS = 120;
 const now = new Date();
@@ -153,7 +153,7 @@ async function raises(): Promise<Raise[] | null> {
   const contact = process.env.SEC_CONTACT;
   if (!contact) { console.log("raises: skipped, SEC_CONTACT isn't set"); return null; }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim())) throw new Error("SEC_CONTACT isn't an email address, so nothing was asked of the SEC");
-  const headers = { "user-agent": `Just Raisin ${contact.trim()}` };
+  const headers = { "user-agent": `Founders Keepers ${contact.trim()}` };
   let next = 0;
   // The SEC allows 10 a second. This stays at 7.
   const sec = async (url: string) => {

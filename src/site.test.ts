@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
-import { draft, gmailLink, unfinished, words } from "../public/static/draft.js";
+import { draft, followUp, gmailLink, unfinished, words } from "../public/static/draft.js";
 import { joinRaises, match } from "../public/static/match.js";
 import { details, docxText } from "../public/static/resume.js";
 import { kindsOf, skillsIn } from "../public/static/skills.js";
 import { filingsIn, raiseFrom, xmlUrl } from "./formd.ts";
 import { boardIn, fundedIn, job, jobLinks, jobsFrom, jobsInPost, visaIn } from "./jobs.ts";
 import { disallowed } from "./robots.ts";
-import { fromHn } from "./sources.ts";
+import { fromHn, siteIn } from "./sources.ts";
 
 test("everyday words aren't read as skills", () => {
   assert.deepEqual(skillsIn("We go fast, react to feedback, excel at unity of purpose and swift delivery. Rust-free, no sparks."), ["Rust"]);
@@ -164,6 +164,21 @@ test("Hacker News links are kept whole, and a job board isn't the company's site
   const s = fromHn({ id: 1, text: 'Acme | Engineer | SF<p><a href="https:&#x2F;&#x2F;jobs.ashbyhq.com&#x2F;acme&#x2F;long-id">https:&#x2F;&#x2F;jobs.ashbyhq.com&#x2F;ac...</a> <a href="https:&#x2F;&#x2F;acme.com">https:&#x2F;&#x2F;acme.com</a>' }, "December 2026", 0)!;
   assert.equal(s.website, "https://acme.com");
   assert.equal(boardIn(s.text)?.slug, "acme");
+});
+
+test("a news link in a post isn't taken for the company's site", () => {
+  assert.equal(siteIn("https://www.mercurynews.com/2026/x https://paramark.com/jobs", "Paramark", null), "https://paramark.com/jobs");
+  assert.equal(siteIn("https://www.mercurynews.com/2026/x", "Paramark", null), "");
+  assert.equal(siteIn("https://foo.dev", "Bar", "jobs@foo.dev"), "https://foo.dev");
+});
+
+test("a name is cut loose from its headline", () => {
+  assert.equal(fromHn({ id: 1, text: "*Thinkwell Is Hiring: AI Engineers | London" }, "December 2026", 0)!.name, "Thinkwell");
+  assert.equal(fromHn({ id: 1, text: "Use This Code: | NYC" }, "December 2026", 0)!.name, "Use This Code");
+});
+
+test("a follow-up names the job", () => {
+  assert.ok(followUp({ company: "Pax", job: "Engineer", me: { name: "Sam" } }).includes("the Engineer role"));
 });
 
 test("funding is read from a post", () => {

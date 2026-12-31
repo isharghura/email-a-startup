@@ -71,6 +71,19 @@ export function fromYc(c: YcCompany, now: Date): Startup {
 /** Job boards, short links and documents, none of which is the company's own site. */
 const NOT_THEIRS = /ashbyhq|greenhouse|grnh\.se|lever\.co|workday|workable|dover\.com|gem\.com|rippling|notion\.|google\.com|bit\.ly|linkedin|twitter|x\.com\/|github\.com|ycombinator|youtu|wellfound|breezy|bamboohr|smartrecruiters|teamtailor|forms\.gle|typeform|calendly/i;
 
+/** Posts also link to news and customers, so a link only counts if it's named after them or their email. */
+export function siteIn(text: string, name: string, contact: string | null): string {
+  const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^(the|inc|labs?|studio|company|health|technologies)$/.test(w));
+  const joined = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const domain = contact?.split("@")[1];
+  return (text.match(/https?:\/\/[^\s)>,]+/g) ?? []).filter((u) => !NOT_THEIRS.test(u)).find((u) => {
+    let host: string;
+    try { host = new URL(u).host.toLowerCase(); } catch { return false; }
+    const bare = host.replace(/[^a-z0-9]/g, "");
+    return (domain && host.endsWith(domain)) || (joined.length > 2 && bare.includes(joined)) || parts.some((w) => bare.includes(w));
+  }) ?? "";
+}
+
 export interface HnPost {
   id: number;
   text: string | null;
@@ -83,19 +96,20 @@ export function fromHn(p: HnPost, month: string, ageMonths: number): Startup | n
   const head = text.split("\n")[0];
   // Posts without the usual "Company | Role | Place" line can't be read reliably.
   if (!head.includes("|")) return null;
-  const site = (text.match(/https?:\/\/[^\s)>,]+/g) ?? []).find((u) => !NOT_THEIRS.test(u)) ?? "";
+  const name = head.split("|")[0].replace(/\(.*$/, "").replace(/https?:\S+/, "").replace(/^\W+/, "").replace(/\s+is hiring.*$/i, "").replace(/[:\s-]+$/, "").slice(0, 60);
+  const contact = contactIn(text);
   return {
     id: `hn-${p.id}`,
-    name: head.split("|")[0].replace(/\(.*$/, "").replace(/https?:\S+/, "").trim().slice(0, 60),
+    name,
     source: "hn",
     link: `https://news.ycombinator.com/item?id=${p.id}`,
-    website: site,
+    website: siteIn(text, name, contact),
     text,
     cities: citiesIn(head),
     when: month,
     ageMonths,
     teamSize: null,
     hiring: true,
-    contact: contactIn(text),
+    contact,
   };
 }

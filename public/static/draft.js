@@ -26,6 +26,13 @@ export function draft({ company, job, shared, me }) {
   };
 }
 
+/** The one nudge worth sending, a few days after the first email. */
+export const followUp = ({ company, job, me }) => [
+  `Hi ${company} team,`,
+  `Following up on my note about ${job ? `the ${job} role` : "working with you"}. I'm still keen. Is there a good time to talk this week?`,
+  [me.name, me.link].filter(Boolean).join("\n"),
+].filter(Boolean).join("\n\n");
+
 export const unfinished = (body) => /\[[^\]\n]{8,}\]/.test(body);
 export const words = (body) => body.split(/\s+/).filter(Boolean).length;
 

@@ -3,92 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Just Raisin | startups with fresh money that fit your resume</title>
-  <meta name="description" content="Find startups that were just funded and fit your resume, then write to them. Free, no account.">
-  <meta name="theme-color" content="#faf8f6" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141213" media="(prefers-color-scheme: dark)">
+  <title>Founders Keepers | find founders who just got funded</title>
+  <meta name="description" content="Find startups that just got funded and fit your resume, then write to the founders. Free, no account.">
+  <meta name="theme-color" content="#f7f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121514" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <img src="/favicon.svg" alt="" width="40" height="40">
-    <div>
-      <h1>Just Raisin</h1>
-      <p>Startups with fresh money that fit your resume.</p>
-    </div>
-  </header>
-
-  <section id="resume" class="resume">
-    <div id="no-resume">
-      <label class="button main" for="file">Add your resume</label>
-      <input id="file" type="file" accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" class="hide">
-      <button id="paste" class="link" type="button">Paste it instead</button>
-      <div id="paste-box" hidden>
-        <textarea id="paste-text" rows="6" aria-label="Your resume as text" placeholder="Paste your resume here"></textarea>
-        <button id="paste-go" class="button" type="button">Use this</button>
-      </div>
-      <p class="note">It's read right here in your browser and never uploaded.</p>
-    </div>
-    <div id="has-resume" hidden>
-      <div class="row"><h2 id="skill-count"></h2><button id="reset" class="link" type="button">Change</button></div>
-      <details>
-        <summary>See or change them</summary>
-        <p class="note">Tap one to stop matching on it.</p>
-        <ul id="skills" class="skills"></ul>
-      </details>
-    </div>
-    <p id="resume-error" class="error" role="alert" hidden></p>
-  </section>
-
-  <section class="filters">
-    <label>Where <select id="city"></select></label>
-    <label>Work <select id="kind"></select></label>
-    <label class="check"><input id="early" type="checkbox"> Hide senior jobs</label>
-    <label class="check"><input id="visa" type="checkbox"> I need a visa</label>
-  </section>
-
-  <nav class="tabs" role="tablist">
-    <button type="button" role="tab" data-tab="matches">Startups <span id="n-matches"></span></button>
-    <button type="button" role="tab" data-tab="raises" id="tab-raises" hidden>New raises <span id="n-raises"></span></button>
-    <button type="button" role="tab" data-tab="sent">My emails <span id="n-sent"></span></button>
-  </nav>
-
-  <main id="list" aria-live="polite"><p class="empty">Loading startups...</p></main>
-  <button id="more" class="button wide" type="button" hidden>Show more</button>
-
-  <footer>
-    <p id="updated"></p>
-    <p>Startups come from <a href="https://github.com/yc-oss/api">a public copy of Y Combinator's directory</a> and <a href="https://news.ycombinator.com/submitted?id=whoishiring">Hacker News hiring threads</a>.<span id="sec" hidden> Raises come from SEC filings.</span> Jobs come from each company's own job board or careers page. Always check the post before you write.</p>
-    <p>Email addresses are only ones a company put in its own job post or careers page. This site can't send email: you press send yourself.</p>
-  </footer>
-
-  <dialog id="compose" aria-labelledby="compose-title">
-    <form method="dialog" class="row"><h2 id="compose-title"></h2><button class="link" value="close">Close</button></form>
-    <p id="to" class="to"></p>
-    <label id="job-label">About <select id="job"></select></label>
-    <label>What caught your eye about them?
-      <input id="why" type="text" autocomplete="off" placeholder="I tried your demo and..."></label>
-    <label>Who you are
-      <input id="who" type="text" autocomplete="off" placeholder="I'm a CS student graduating in April"></label>
-    <label>Your project closest to theirs
-      <input id="proud" type="text" autocomplete="off" placeholder="I built a..."></label>
-    <div class="two">
-      <label>Your name <input id="name" type="text" autocomplete="name"></label>
-      <label>Your link <input id="link" type="url" autocomplete="url" placeholder="https://"></label>
-    </div>
-    <label>Subject <input id="subject" type="text" autocomplete="off"></label>
-    <label>Email <span id="count" class="count"></span>
-      <textarea id="body" rows="12"></textarea></label>
-    <p id="hint" class="note"></p>
-    <div class="actions">
-      <a id="gmail" class="button main" target="_blank" rel="noopener">Open in Gmail</a>
-      <a id="mail" class="button">Mail app</a>
-      <button id="copy" class="button" type="button">Copy</button>
-    </div>
-    <button id="mark" class="button wide" type="button">I sent it</button>
-  </dialog>
-
+  <main id="view"><p class="empty">Loading startups...</p></main>
+  <nav id="nav" aria-label="Main" hidden></nav>
+  <noscript>This site needs JavaScript, since your resume is read on your own device.</noscript>
   <script src="/static/app.js" type="module"></script>
 </body>
 </html>

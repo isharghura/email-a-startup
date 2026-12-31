@@ -1,265 +1,402 @@
 import { CITIES } from "./cities.js";
-import { draft, gmailLink, mailLink, unfinished, words } from "./draft.js";
+import { bars, el, icon, out, people, web } from "./dom.js";
+import { draft, followUp, gmailLink, mailLink, unfinished, words } from "./draft.js";
 import { joinRaises, match } from "./match.js";
 import { details, readResume } from "./resume.js";
 import { KINDS, skillsIn } from "./skills.js";
 
-const $ = (id) => document.getElementById(id);
 const PAGE = 20;
 const FOLLOW_UP_DAYS = 5;
+const DAY = 86_400_000;
+const view = document.getElementById("view");
+const nav = document.getElementById("nav");
 
 // Everything about the person stays in this one entry on their own device.
-const saved = (() => { try { return JSON.parse(localStorage.getItem("justraisin")) ?? {}; } catch { return {}; } })();
-const state = { city: "sf", kind: "any", early: false, visa: false, skills: [], off: [], me: {}, sent: {}, ...saved };
-const save = () => { try { localStorage.setItem("justraisin", JSON.stringify(state)); } catch { /* Private windows can refuse. */ } };
+const KEY = "founderskeepers";
+const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } })();
+const state = { ready: false, city: null, kind: null, early: false, visa: false, skills: [], off: [], me: {}, proud: "", sent: {}, saved: {}, hidden: {}, ...saved };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* Private windows can refuse. */ } };
 
 let startups = [];
 let raises = [];
-let hasRaises = false;
-let tab = "matches";
+let loaded = false;
 let shown = PAGE;
-let open = null;
+const scrolls = {};
 
-/** Builds an element. Text always goes in as text, never as HTML. */
-function el(tagName, props = {}, ...kids) {
-  const e = document.createElement(tagName);
-  for (const [k, v] of Object.entries(props)) {
-    if (v == null || v === false) continue;
-    if (k === "class") e.className = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? "" : v);
-  }
-  e.append(...kids.flat().filter((k) => k != null && k !== false && k !== ""));
-  return e;
-}
+// ---------- Small pieces
 
-const link = (url, props, ...kids) =>
-  /^https?:\/\//i.test(url ?? "") ? el("a", { href: url, target: "_blank", rel: "noopener", ...props }, ...kids) : el("span", props, ...kids);
-
-const NS = "http://www.w3.org/2000/svg";
-function svg(w, h, shapes) {
-  const s = document.createElementNS(NS, "svg");
-  s.setAttribute("viewBox", `0 0 ${w} ${h}`); s.setAttribute("width", w); s.setAttribute("height", h); s.setAttribute("aria-hidden", "true");
-  for (const [name, attrs] of shapes) {
-    const n = document.createElementNS(NS, name);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    s.append(n);
-  }
-  return s;
-}
-
-const bars = (n) => svg(38, 20, [1, 2, 3, 4, 5].map((i) => ["rect", { x: (i - 1) * 8, y: 17 - i * 3, width: 6, height: i * 3 + 3, rx: 1, class: i <= n ? "on" : "off" }]));
-
-/** One small person for each teammate, up to eight. */
-function people(n) {
-  const count = Math.min(8, n);
-  return svg(count * 9, 20, Array.from({ length: count }, (_, i) => [
-    ["circle", { cx: i * 9 + 4, cy: 6, r: 2.6, class: "on" }],
-    ["path", { d: `M${i * 9 + 0.5} 18v-3a3.5 3.5 0 0 1 7 0v3z`, class: "on" }],
-  ]).flat());
-}
-
-/** A year as twelve ticks, with the months since they started filled in. */
-const months = (age) => svg(47, 20, Array.from({ length: 12 }, (_, i) => ["rect", { x: i * 4, y: 6, width: 2.5, height: 11, rx: 1, class: i <= age ? "on" : "off" }]));
-
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const money = (n) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace(/\.0$/, "")}M` : `$${Math.round(n / 1000)}K`);
-const day = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-const dayOnly = (d) => day(`${d}T12:00:00`);
-const fact = (label, figure, text) => el("li", { "aria-label": `${label}: ${text}` }, figure, el("span", {}, text));
+const day = (d) => new Date(String(d).length === 10 ? `${d}T12:00:00` : d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const button = (text, onclick, kind = "") => el("button", { type: "button", class: `button ${kind}`, onclick }, text);
+const textButton = (text, onclick) => el("button", { type: "button", class: "link", onclick }, text);
+const go = (to) => { location.hash = to; };
+const find = (id) => startups.find((s) => s.id === id);
+const search = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+const linkedin = (q) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`;
+const active = () => state.skills.filter((k) => !state.off.includes(k));
+const want = () => ({ city: state.city ?? "any", kind: state.kind ?? "any", early: state.early, visa: state.visa, skills: active() });
+const dueOn = (e) => new Date(new Date(e.at).getTime() + FOLLOW_UP_DAYS * DAY);
+const isDue = (e) => !e.replied && !e.followed && dueOn(e) <= new Date();
+const FIT = ["", "Slight fit", "Some fit", "Good fit", "Strong fit", "Best fit"];
 
-function card({ startup: s, jobs, shared, bars: n }) {
-  const age = s.source === "hn" ? (s.age === 0 ? "On Hacker News this month" : "On Hacker News last month") : s.age === 0 ? "Just started YC" : `YC ${s.age} mo ago`;
-  const sent = state.sent[s.id];
+const fresh = (s) => (s.raised ? `Raised ${money(s.raised.amount)}, ${day(s.raised.date)}`
+  : s.funded ? `Says ${s.funded}`
+  : s.source === "hn" ? (s.age === 0 ? "Posted this month" : "Posted last month")
+  : s.age === 0 ? "Joined YC this month" : `Joined YC ${plural(s.age, "month")} ago`);
+
+const facts = (s, n) => el("ul", { class: "facts" },
+  n > 0 && el("li", {}, bars(n), FIT[n]),
+  s.team && el("li", {}, people(s.team), plural(s.team, "person", "people")),
+  el("li", {}, fresh(s)));
+
+const page = (title, ...kids) => [el("h1", { tabindex: -1 }, title), ...kids];
+const back = () => el("button", { type: "button", class: "back", onclick: () => (history.length > 1 ? history.back() : go("")) }, icon("back"), "Back");
+const empty = (text, ...more) => el("div", { class: "empty" }, el("p", {}, text), ...more);
+
+function more(rows, make) {
+  if (rows.length <= shown) return null;
+  const b = button("Show more", () => {
+    const next = rows.slice(shown, shown + PAGE).map(make);
+    shown += PAGE;
+    b.before(...next);
+    if (rows.length <= shown) b.remove();
+  }, "wide");
+  return b;
+}
+
+// ---------- Choosing: one question at a time at first, all on one page after that
+
+const pick = (options, chosen, choose, wide) => el("div", { class: `picks${wide ? " wide" : ""}` }, options.map((o) =>
+  el("button", { type: "button", class: "pick", "aria-pressed": String(chosen === o.id), onclick: () => choose(o.id) }, o.label)));
+
+const cityPick = (then) => pick([...CITIES, { id: "any", label: "Anywhere" }], state.city, (id) => { state.city = id; save(); then(); });
+const kindPick = (then) => pick([...KINDS, { id: "any", label: "Any of these" }], state.kind, (id) => { state.kind = id; save(); then(); }, true);
+
+const tick = (key, title, note) => {
+  const box = el("input", { type: "checkbox", onchange: (e) => { state[key] = e.target.checked; save(); } });
+  box.checked = state[key];
+  return el("label", { class: "tick" }, box, el("span", {}, el("b", {}, title), el("small", {}, note)));
+};
+const ticks = () => [
+  tick("early", "I'm a student or new grad", "Hides senior and manager jobs"),
+  tick("visa", "I'd need a visa", "Hides jobs that say they won't sponsor one"),
+];
+
+function resumeBox(then) {
+  const error = el("p", { class: "error", role: "alert", hidden: true });
+  const problem = (text) => { error.textContent = text; error.hidden = !text; };
+  const use = (text) => {
+    const skills = skillsIn(text);
+    if (skills.length === 0) {
+      problem(text.trim().length < 80 ? "There's no text in that. If it's a scan, paste your resume instead." : "No skills we know were found in that. Try pasting more of your resume.");
+      return;
+    }
+    const found = details(text);
+    Object.assign(state, { skills, off: [], me: { ...state.me, name: state.me.name || found.name, link: state.me.link || found.link } });
+    save(); then();
+  };
+  const file = el("input", { type: "file", id: "file", class: "hide", accept: ".pdf,.docx,.txt,.md,application/pdf,text/plain", onchange: async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    problem(""); label.textContent = "Reading it...";
+    try { use(await readResume(f)); } catch (err) {
+      console.error(err);
+      problem("That file couldn't be read. Try a PDF or .docx, or paste your resume instead.");
+    }
+    label.textContent = "Choose a file"; e.target.value = "";
+  } });
+  const label = el("label", { for: "file", class: "button main wide" }, "Choose a file");
+  const text = el("textarea", { rows: 7, id: "paste-text", "aria-label": "Your resume as text", placeholder: "Paste your resume here" });
+  const paste = el("div", { hidden: true }, text, button("Use this", () => use(text.value), "wide"));
+  return el("div", { class: "resume" }, file, label,
+    button("Paste it instead", () => { paste.hidden = !paste.hidden; if (!paste.hidden) text.focus(); }, "wide"), paste, error,
+    el("p", { class: "note" }, "Your resume is read on this device and never uploaded."));
+}
+
+function start(step) {
+  const at = Math.min(3, Math.max(1, Number(step) || 1));
+  const head = [
+    el("div", { class: "brand" }, el("img", { src: "/favicon.svg", alt: "", width: 34, height: 34 }), "Founders Keepers"),
+    at === 1 && el("p", { class: "lead" }, "Find startups that just got funded, see which ones fit you, and write to the founders."),
+    el("div", { class: "steps", role: "img", "aria-label": `Step ${at} of 3` }, [1, 2, 3].map((i) => el("i", { class: i <= at ? "done" : "" }))),
+  ];
+  const finish = () => { state.ready = true; save(); go(""); };
+  if (at === 1) return [...head, ...page("Where do you want to work?"), cityPick(() => go("start/2"))];
+  if (at === 2) return [back(), ...head, ...page("What do you do?"), kindPick(() => go("start/3"))];
+  return [back(), ...head, ...page("Add your resume"), el("p", {}, "It's how we find the startups that need you."), ...ticks(), resumeBox(finish), textButton("Skip, just let me look around", finish)];
+}
+
+function change() {
+  const again = () => { const y = scrollY; render(); scrollTo(0, y); };
+  const n = match(startups, want()).filter((r) => !state.hidden[r.startup.id]).length;
+  return [back(), ...page("What you're looking for"),
+    el("h2", {}, "Where"), cityPick(again),
+    el("h2", {}, "Work"), kindPick(again),
+    el("h2", {}, "You"), ...ticks(),
+    el("h2", {}, state.skills.length ? "Your skills" : "Your resume"),
+    state.skills.length > 0 && [
+      el("p", { class: "note" }, "Tap one to turn it off."),
+      el("div", { class: "skills" }, state.skills.map((k) => {
+        const on = !state.off.includes(k);
+        return el("button", { type: "button", "aria-pressed": String(on), onclick: () => {
+          state.off = on ? [...state.off, k] : state.off.filter((o) => o !== k);
+          save(); again();
+        } }, k);
+      })),
+      textButton("Remove my resume", () => { state.skills = []; state.off = []; save(); again(); })],
+    state.skills.length === 0 && resumeBox(again),
+    Object.keys(state.hidden).length > 0 && textButton(`Bring back ${plural(Object.keys(state.hidden).length, "hidden startup")}`, () => { state.hidden = {}; save(); again(); }),
+    el("div", { class: "bar" }, button(`Show ${plural(n, "startup")}`, () => go(""), "main wide"))];
+}
+
+// ---------- Lists
+
+function saveButton(s) {
+  const on = Boolean(state.saved[s.id]);
+  return el("button", { type: "button", class: "save", "aria-pressed": String(on), "aria-label": `Save ${s.name}`, onclick: (e) => {
+    if (state.saved[s.id]) delete state.saved[s.id]; else state.saved[s.id] = new Date().toISOString();
+    save(); drawNav();
+    e.currentTarget.replaceWith(saveButton(s));
+  } }, icon("saved", on), on ? "Saved" : "Save");
+}
+
+function card({ startup: s, jobs, bars: n }) {
+  const e = state.sent[s.id];
   return el("article", { class: "card" },
-    el("h3", {}, link(s.website || s.link, {}, s.name)),
-    el("p", { class: "what" }, s.what),
-    el("ul", { class: "facts" },
-      n > 0 && fact("Fit", bars(n), ["", "Slight fit", "Some fit", "Good fit", "Strong fit", "Best fit"][n]),
-      s.team && fact("Team", people(s.team), plural(s.team, "person", "people")),
-      s.raised ? fact("Raised", months(0), `${money(s.raised.amount)} on ${dayOnly(s.raised.date)}`) : fact("Age", s.source === "yc" ? months(s.age) : null, age),
-      s.funded && el("li", {}, `Says ${s.funded}`)),
-    shared.length > 0 && el("p", { class: "shared" }, el("b", {}, "In common: "), shared.slice(0, 6).join(", ")),
-    s.visa === "yes" && el("p", { class: "yes" }, "Says it sponsors visas"),
-    s.visa === "no" && el("p", { class: "no" }, "A job post rules out visa sponsorship"),
-    jobs.length > 0
-      ? el("ul", { class: "jobs" }, jobs.slice(0, 3).map((j) => el("li", {}, link(j.url, {}, j.title), j.place && el("span", {}, j.place))),
-        jobs.length > 3 && el("li", {}, link(s.website || s.link, {}, `${jobs.length - 3} more`)))
-      : el("p", { class: "nojobs" }, s.hiring ? link(s.link, {}, "Says it's hiring. See its page") : "No open jobs found"),
-    el("div", { class: "actions" },
-      el("button", { class: "button main", type: "button", onclick: () => compose(s, jobs, shared) }, sent ? "Write again" : s.contact ? "Write email" : "Write to them"),
-      el("span", { class: "how" }, sent ? `Sent ${day(sent.at)}` : s.contact ? "Address posted" : "No address posted")));
+    el("a", { class: "open", href: `#startup/${s.id}` },
+      el("h2", {}, s.name),
+      el("p", {}, s.what),
+      facts(s, n),
+      jobs.length > 0 ? el("p", { class: "hiring" }, el("b", {}, "Hiring: "), jobs[0].title, jobs.length > 1 && ` and ${jobs.length - 1} more`)
+        : s.hiring && el("p", { class: "hiring" }, el("b", {}, "Hiring"), ", see their page for roles")),
+    el("div", { class: "row" },
+      e ? el("a", { class: "button", href: "#sent" }, `Sent ${day(e.at)}`) : el("a", { class: "button main", href: `#write/${s.id}` }, "Write to them"),
+      saveButton(s)));
+}
+
+function home() {
+  const rows = match(startups, want()).filter((r) => !state.hidden[r.startup.id]);
+  const kind = KINDS.find((k) => k.id === state.kind)?.label;
+  const city = CITIES.find((c) => c.id === state.city);
+  const where = !city ? "anywhere" : city.id === "remote" ? "remote" : `in ${city.label}`;
+  return [
+    el("div", { class: "top" },
+      el("div", {}, ...page(`${kind ?? "Startups"} ${where}`), el("p", {}, `${plural(rows.length, "startup")}, ${active().length ? "best fit first" : "newest first"}`)),
+      el("a", { class: "button", href: "#change" }, "Change")),
+    active().length === 0 && el("a", { class: "nudge", href: "#change" }, el("b", {}, "Add your resume"), " to see which ones fit you"),
+    rows.length ? rows.slice(0, shown).map(card) : empty("Nothing fits all of that.", button("Change what you're looking for", () => go("change"), "main")),
+    more(rows, card),
+    footer()];
 }
 
 function raiseCard(r) {
-  const search = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
   return el("article", { class: "card" },
-    el("h3", {}, link(search(`${r.name} startup ${r.place}`), {}, r.name)),
-    el("p", { class: "raise" }, el("b", {}, money(r.amount)), ` raised, ${dayOnly(r.date)}`),
-    el("p", { class: "what" }, [r.place, r.field].filter(Boolean).join(", ")),
-    r.people.length > 0 && el("p", { class: "shared" }, el("b", {}, "Run by "), ...r.people.flatMap((p, i) => [i ? " and " : "", link(search(`${p} ${r.name} linkedin`), {}, p)])),
-    el("p", {}, link(r.link, {}, "SEC filing")));
+    el("div", { class: "top" }, el("h2", {}, r.name), el("b", { class: "money" }, money(r.amount))),
+    el("p", {}, [r.place, r.field, day(r.date)].filter(Boolean).join(", ")),
+    r.people.length > 0 && el("p", {}, el("b", {}, "Run by "), r.people.map((p, i) => [i ? " and " : "", out(linkedin(`${p} ${r.name.replace(/,? (inc|corp|co)\.?$/i, "")}`), {}, p)])),
+    el("div", { class: "links" }, out(search(`${r.name} startup ${r.place}`), {}, "Search for them"), out(r.link, {}, "SEC filing")));
+}
+
+function raised() {
+  const near = raises.filter((r) => ["any", "remote", null].includes(state.city) || r.cities.includes(state.city));
+  const city = CITIES.find((c) => c.id === state.city && c.id !== "remote");
+  return [...page("Just raised"),
+    el("p", {}, `Raises${city ? ` in ${city.label}` : ""} from the last four months of SEC filings. Many of these haven't posted jobs yet.`),
+    near.length ? near.slice(0, shown).map(raiseCard) : empty(raises.length ? "None in this city right now." : "The first filings are still being read. Check back tomorrow."),
+    more(near, raiseCard)];
+}
+
+function savedList() {
+  const all = match(startups, { city: "any", kind: "any", skills: active() });
+  const rows = Object.entries(state.saved).sort((a, b) => b[1].localeCompare(a[1]))
+    .map(([id]) => all.find((r) => r.startup.id === id) ?? (find(id) && { startup: find(id), jobs: [], shared: [], bars: 0 })).filter(Boolean);
+  return [...page("Saved"), rows.length ? rows.map(card) : empty("Save a startup to come back to it later.", button("Find startups", () => go(""), "main"))];
 }
 
 function sentCard([id, e]) {
-  const due = new Date(new Date(e.at).getTime() + FOLLOW_UP_DAYS * 86_400_000);
-  const late = due <= new Date();
   const set = (change) => { if (change) Object.assign(e, change); else delete state.sent[id]; save(); render(); };
+  const due = dueOn(e);
+  const late = isDue(e);
+  const text = followUp({ company: e.name, job: e.job, me: state.me });
+  const date = due.toISOString().slice(0, 10).replace(/-/g, "");
+  const next = new Date(due.getTime() + DAY).toISOString().slice(0, 10).replace(/-/g, "");
+  const calendar = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`Follow up with ${e.name}`)}&dates=${date}/${next}`;
+  const stage = e.replied ? 3 : e.followed ? 2 : 1;
   return el("article", { class: "card" },
-    el("h3", {}, link(e.link, {}, e.name)),
-    el("p", { class: "what" }, `Sent ${day(e.at)}${e.to ? ` to ${e.to}` : ""}`),
-    e.replied ? el("p", { class: "yes" }, "They replied")
-      : e.followed ? el("p", {}, "Followed up. Leave it there.")
-      : el("p", { class: late ? "no" : "" }, late ? "Follow up now, once" : `Follow up ${day(due)}`),
-    el("div", { class: "actions" },
-      !e.replied && el("button", { class: "button", type: "button", onclick: () => set({ replied: true }) }, "They replied"),
-      !e.replied && !e.followed && el("button", { class: "button", type: "button", onclick: () => set({ followed: true }) }, "Followed up"),
-      el("button", { class: "link", type: "button", onclick: () => set(null) }, "Remove")));
+    el("h2", {}, e.name),
+    el("ol", { class: "track" }, ["Sent", "Followed up", "Replied"].map((t, i) => el("li", { class: i === stage - 1 || i === 0 || (i === 1 && e.followed) ? "done" : "" }, t))),
+    el("p", {}, e.replied ? "They wrote back. Nice." : e.followed ? "You've done your part. Move on to the next one." : late ? el("b", { class: "due" }, "Time to follow up, just once.") : `Sent ${day(e.at)}. If it's quiet, follow up ${day(due)}.`),
+    !e.replied && el("div", { class: "row" },
+      late && out(gmailLink(e.to, `Re: ${e.subject ?? e.name}`, text), { class: "button main", onclick: () => set({ followed: true }) }, "Write follow-up"),
+      button("They replied", () => set({ replied: true })),
+      !late && !e.followed && out(calendar, { class: "button" }, "Remind me")),
+    textButton("Remove", () => set(null)));
 }
 
-const active = () => state.skills.filter((k) => !state.off.includes(k));
-
-function render() {
-  const rows = match(startups, { ...state, skills: active() });
-  const near = raises.filter((r) => state.city === "any" || r.cities.includes(state.city));
-  const sent = Object.entries(state.sent).sort((a, b) => b[1].at.localeCompare(a[1].at));
-  $("n-matches").textContent = startups.length ? rows.length : "";
-  $("n-raises").textContent = near.length || "";
-  $("n-sent").textContent = sent.length || "";
-  $("tab-raises").hidden = raises.length === 0;
-  $("sec").hidden = !hasRaises;
-  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-
-  const all = { matches: rows, raises: near, sent }[tab];
-  const make = { matches: card, raises: raiseCard, sent: sentCard }[tab];
-  const none = {
-    matches: state.skills.length ? "Nothing fits all of that. Try another city, or any kind of work." : "Nothing here yet. Try another city.",
-    raises: "No filings for this city in the last four months.",
-    sent: "Emails you mark as sent show up here, with a day to follow up.",
-  }[tab];
-  $("list").replaceChildren(...(all.length ? all.slice(0, shown).map(make) : [el("p", { class: "empty" }, none)]));
-  $("more").hidden = all.length <= shown;
-
-  $("no-resume").hidden = state.skills.length > 0;
-  $("has-resume").hidden = state.skills.length === 0;
-  $("skill-count").textContent = `${plural(active().length, "skill")} from your resume`;
-  $("skills").replaceChildren(...state.skills.map((k) => {
-    const on = !state.off.includes(k);
-    return el("li", {}, el("button", { type: "button", "aria-pressed": String(on), onclick: () => {
-      state.off = on ? [...state.off, k] : state.off.filter((o) => o !== k);
-      save(); render();
-    } }, k));
-  }));
+function sentList() {
+  const rows = Object.entries(state.sent).sort((a, b) => isDue(b[1]) - isDue(a[1]) || b[1].at.localeCompare(a[1].at));
+  return [...page("Sent"), rows.length ? rows.map(sentCard) : empty("Emails you send show up here, with a day to follow up.", button("Find startups", () => go(""), "main"))];
 }
 
-// ---------- Resume
+// ---------- One startup
 
-const problem = (text) => { $("resume-error").textContent = text; $("resume-error").hidden = !text; };
+const rowFor = (s) => match([s, ...startups.filter((o) => o !== s)], want()).find((r) => r.startup === s)
+  ?? match(startups, { city: "any", kind: "any", skills: active() }).find((r) => r.startup === s)
+  ?? { startup: s, jobs: s.jobs.map((j) => ({ ...j, shared: [] })), shared: [], bars: 0 };
 
-function useResume(text) {
-  const skills = skillsIn(text);
-  if (skills.length === 0) {
-    problem(text.trim().length < 80 ? "There's no text in that file. If it's a scan, paste your resume instead." : "No skills we know were found in that. Try pasting more of your resume.");
-    return;
-  }
-  problem("");
-  const found = details(text);
-  state.skills = skills;
-  state.off = [];
-  state.me = { ...state.me, name: state.me.name || found.name, link: state.me.link || found.link };
-  shown = PAGE; tab = "matches";
-  save(); render();
+function company(id) {
+  const s = find(id);
+  if (!s) return [back(), empty("That startup isn't on the list any more.")];
+  const { jobs, shared, bars: n } = rowFor(s);
+  const home = s.website && web(s.website) ? new URL(s.website).host.replace(/^www\./, "") : "";
+  return [back(), ...page(s.name), el("p", { class: "lead" }, s.what), facts(s, n),
+    el("div", { class: "links" }, home && out(s.website, {}, home), out(s.link, {}, s.source === "yc" ? "Y Combinator page" : "Hacker News post"), s.raised && out(s.raised.link, {}, "SEC filing")),
+    s.visa === "yes" && el("p", { class: "yes" }, "Says it sponsors visas"),
+    s.visa === "no" && el("p", { class: "due" }, "A job post rules out visa sponsorship"),
+    shared.length > 0 && [el("h2", {}, "Why you fit"), el("p", {}, `You both have ${shared.slice(0, 8).join(", ")}.`)],
+    el("h2", {}, "Open jobs"),
+    jobs.length ? el("ul", { class: "jobs" }, jobs.slice(0, 12).map((j) => el("li", {}, out(j.url, {}, j.title), j.place && el("small", {}, j.place))))
+      : el("p", {}, s.hiring ? ["They say they're hiring, but we couldn't read the roles. ", out(s.link, {}, "Check their page"), "."] : "None found. You can still introduce yourself."),
+    textButton("Not for me, hide it", () => { state.hidden[s.id] = 1; delete state.saved[s.id]; save(); go(""); }),
+    el("div", { class: "bar row" }, el("a", { class: "button main grow", href: `#write/${s.id}` }, state.sent[s.id] ? "Write again" : "Write to them"), saveButton(s))];
 }
-
-$("file").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  if (!file) return;
-  problem("");
-  try { useResume(await readResume(file)); } catch (err) {
-    console.error(err);
-    problem("That file couldn't be read. Try a PDF or .docx, or paste your resume instead.");
-  }
-});
-$("paste").addEventListener("click", () => { $("paste-box").hidden = !$("paste-box").hidden; if (!$("paste-box").hidden) $("paste-text").focus(); });
-$("paste-go").addEventListener("click", () => { useResume($("paste-text").value); if (state.skills.length) $("paste-text").value = ""; });
-$("reset").addEventListener("click", () => { state.skills = []; state.off = []; save(); render(); });
 
 // ---------- Writing
 
-function compose(s, jobs, shared) {
-  open = { s, jobs, shared };
-  state.me.why = "";
-  $("compose-title").textContent = s.name;
-  $("to").replaceChildren(...(s.contact ? ["To ", el("b", {}, s.contact)]
-    : ["They haven't posted an address. ", link(s.link, {}, s.source === "yc" ? "Find a founder on their YC page" : "Reply through their post"), " or use the form on ", link(jobs[0]?.url || s.website || s.link, {}, "their site"), "."]));
-  $("job").replaceChildren(...jobs.slice(0, 10).map((j, i) => el("option", { value: i }, j.title)), el("option", { value: -1 }, "No job in particular"));
-  $("job-label").hidden = jobs.length === 0;
-  for (const k of ["why", "who", "proud", "name", "link"]) $(k).value = state.me[k] ?? "";
-  // With nowhere to send it, the text is headed for a form or a message.
-  $("gmail").textContent = s.contact ? "Open in Gmail" : "Gmail draft";
-  $("gmail").classList.toggle("main", Boolean(s.contact));
-  $("copy").classList.toggle("main", !s.contact);
-  $(s.contact ? "gmail" : "copy").parentElement.prepend($(s.contact ? "gmail" : "copy"));
-  $("mark").textContent = "I sent it";
-  write();
-  $("compose").showModal();
-  $("compose").scrollTop = 0;
+function write(id) {
+  const s = find(id);
+  if (!s) return [back(), empty("That startup isn't on the list any more.")];
+  const { jobs, shared } = rowFor(s);
+  const site = jobs[0]?.url || s.website || s.link;
+  let why = "";
+  let edited = false;
+
+  const field = (key, label, hint, props = {}) => el("label", {}, label, el("input", { type: "text", autocomplete: "off", id: key, placeholder: hint, value: key === "why" ? "" : state.me[key] ?? "", ...props, oninput: (e) => {
+    if (key === "why") why = e.target.value; else { state.me[key] = e.target.value; save(); }
+    update();
+  } }));
+
+  const job = el("select", { id: "job", onchange: () => update() }, jobs.slice(0, 12).map((j, i) => el("option", { value: i }, j.title)), el("option", { value: -1 }, "No job in particular"));
+  const subject = el("input", { type: "text", id: "subject", autocomplete: "off", oninput: () => { edited = true; update(); } });
+  const body = el("textarea", { id: "body", rows: 13, oninput: () => { edited = true; update(); } });
+  const count = el("span", { class: "note" });
+  const missing = el("p", { class: "missing", role: "status" });
+  const again = textButton("Undo my edits", () => { edited = false; update(); });
+  const gmail = el("a", { id: "gmail", class: "button main wide", target: "_blank", rel: "noopener", onclick: (e) => (blocked() ? e.preventDefault() : asked()) }, "Open in Gmail");
+  const mail = el("a", { id: "mail", class: "button wide", onclick: (e) => (blocked() ? e.preventDefault() : asked()) }, "Open in my mail app");
+  const copy = el("button", { type: "button", id: "copy", class: `button wide${s.contact ? "" : " main"}`, onclick: async () => {
+    if (blocked()) return;
+    try { await navigator.clipboard.writeText(body.value); copy.textContent = "Copied"; } catch { body.select(); copy.textContent = "Copy it by hand, it's selected"; }
+    asked();
+  } }, "Copy the message");
+  const did = el("div", { class: "did", hidden: true }, el("b", {}, "Did you send it?"), el("div", { class: "row" },
+    button("Yes, I sent it", () => {
+      state.sent[s.id] = { name: s.name, to: s.contact, subject: subject.value, job: jobs[Number(job.value)]?.title ?? null, at: new Date().toISOString() };
+      save(); go("sent");
+    }, "main"), button("Not yet", () => { did.hidden = true; })));
+  const asked = () => { did.hidden = false; did.scrollIntoView({ block: "nearest" }); };
+  const blocked = () => {
+    if (!unfinished(body.value)) return false;
+    (["why", "who", "proud"].map((k) => document.getElementById(k)).find((i) => !i.value.trim()) ?? body).focus();
+    return true;
+  };
+
+  function update() {
+    if (!edited) {
+      const j = jobs[Number(job.value)];
+      const d = draft({ company: s.name, job: j, shared: j ? j.shared : shared, me: { ...state.me, why } });
+      subject.value = d.subject;
+      body.value = d.body;
+    }
+    const n = words(body.value);
+    count.textContent = `${plural(n, "word")}${n > 120 ? ", aim for under 120" : ""}`;
+    again.hidden = !edited;
+    const blank = unfinished(body.value);
+    missing.textContent = blank ? "Fill in the blanks in [brackets] first, then you can send it." : "";
+    missing.hidden = !blank;
+    gmail.href = gmailLink(s.contact, subject.value, body.value);
+    mail.href = mailLink(s.contact, subject.value, body.value);
+    for (const b of [gmail, mail, copy]) b.setAttribute("aria-disabled", String(blank));
+  }
+
+  const known = state.me.name && state.me.who && state.me.proud;
+  const you = el("details", { open: !known }, el("summary", {}, "About you", el("small", {}, "Saved on this device for next time")),
+    field("name", "Your name", "", { autocomplete: "name" }),
+    field("who", "Who you are", "I'm a CS student graduating in April"),
+    field("proud", "Your project closest to theirs", "I built a..."),
+    field("link", "Your site, GitHub or LinkedIn", "https://", { type: "url", autocomplete: "url" }));
+
+  const nodes = [back(), ...page(`Write to ${s.name}`),
+    el("section", {}, el("h2", {}, el("i", {}, "1"), "Why them"),
+      field("why", "What caught your eye?", "I tried your demo and..."),
+      el("p", { class: "note" }, "One real detail beats any template. ", out(s.website || s.link, {}, "Take a look at their site"), " first."),
+      jobs.length > 0 && el("label", {}, "Which job?", job)),
+    el("section", {}, el("h2", {}, el("i", {}, "2"), "Why you"), you),
+    el("section", {}, el("h2", {}, el("i", {}, "3"), "Read it over"),
+      el("label", {}, "Subject", subject), el("label", {}, "Message", body),
+      el("div", { class: "row between" }, count, again)),
+    el("section", {}, el("h2", {}, el("i", {}, "4"), "Send it yourself"),
+      missing,
+      s.contact
+        ? [el("p", {}, "Goes to ", el("b", {}, s.contact), ", which they posted for applicants. You press send."), gmail, mail, copy]
+        : [el("p", {}, "They haven't posted an email address. Copy your message, then send it one of these ways:"), copy,
+          el("ul", { class: "ways" },
+            el("li", {}, out(linkedin(`founder ${s.name}`), {}, "Message a founder on LinkedIn")),
+            el("li", {}, out(site, {}, jobs[0]?.url ? "Apply through the job post" : "Use the form on their site")),
+            el("li", {}, out(s.link, {}, s.source === "yc" ? "See who the founders are on YC" : "Reply on Hacker News")))],
+      did)];
+  update();
+  return nodes;
 }
 
-function write() {
-  const job = open.jobs[Number($("job").value)];
-  const d = draft({ company: open.s.name, job, shared: job ? job.shared : open.shared, me: state.me });
-  $("subject").value = d.subject;
-  $("body").value = d.body;
-  links();
+// ---------- Moving around
+
+const footer = () => el("footer", {},
+  el("p", {}, "Startups come from ", out("https://github.com/yc-oss/api", {}, "a public copy of Y Combinator's directory"), ", ", out("https://news.ycombinator.com/submitted?id=whoishiring", {}, "Hacker News hiring threads"), " and SEC filings. Jobs come from each company's own pages. Updated daily, but check the post before you write."),
+  el("p", {}, "Email addresses are only ones a company posted itself. This site can't send email for you."));
+
+const TABS = [["", "find", "Find"], ["raised", "raised", "Just raised"], ["saved", "saved", "Saved"], ["sent", "sent", "Sent"]];
+
+function drawNav(name = location.hash.slice(1).split("/")[0]) {
+  const due = Object.values(state.sent).filter(isDue).length;
+  nav.hidden = !state.ready || ["start", "change", "write", "startup"].includes(name);
+  document.body.classList.toggle("tabbed", !nav.hidden);
+  nav.replaceChildren(...TABS.map(([to, i, label]) => el("a", { href: `#${to}`, "aria-current": to === name ? "page" : null }, icon(i, to === name), label,
+    to === "sent" && due > 0 && el("b", { class: "badge", "aria-label": `${due} to follow up` }, due))));
 }
 
-function links() {
-  const [subject, body] = [$("subject").value, $("body").value];
-  const n = words(body);
-  const blank = unfinished(body);
-  $("count").textContent = `${plural(n, "word")}${n > 120 ? ", aim for under 120" : ""}`;
-  $("hint").textContent = blank ? "Fill in the parts in brackets first." : "Read it once more. These open a draft, and you press send.";
-  $("gmail").href = gmailLink(open.s.contact, subject, body);
-  $("mail").href = mailLink(open.s.contact, subject, body);
-  for (const id of ["gmail", "mail"]) $(id).setAttribute("aria-disabled", String(blank));
-  $("copy").disabled = blank;
+let last = null;
+function render() {
+  let [name, arg] = location.hash.slice(1).split("/");
+  if (!state.ready && name !== "start") { history.replaceState(null, "", "#start/1"); [name, arg] = ["start", "1"]; }
+  if (!loaded && name !== "start") return;
+  const key = location.hash;
+  if (key !== last && !["startup", "write"].includes(name) && !last?.match(/#(startup|write)/)) shown = PAGE;
+  const views = { "": home, start, change, raised, saved: savedList, sent: sentList, startup: company, write };
+  view.replaceChildren(...[(views[name] ?? home)(arg)].flat(3).filter(Boolean));
+  drawNav(name);
+  if (key !== last) {
+    scrollTo(0, scrolls[key] ?? 0);
+    if (last !== null) view.querySelector("h1")?.focus({ preventScroll: true });
+    last = key;
+  }
 }
-
-for (const k of ["why", "who", "proud", "name", "link"]) $(k).addEventListener("input", (e) => { state.me[k] = e.target.value; save(); write(); });
-$("job").addEventListener("change", write);
-for (const id of ["subject", "body"]) $(id).addEventListener("input", links);
-for (const id of ["gmail", "mail"]) $(id).addEventListener("click", (e) => { if (e.currentTarget.getAttribute("aria-disabled") === "true") e.preventDefault(); });
-$("copy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText($("body").value); $("hint").textContent = "Copied."; } catch { $("body").select(); $("hint").textContent = "Your browser blocked copying. The text is selected, so copy it by hand."; }
-});
-$("mark").addEventListener("click", () => {
-  const { s } = open;
-  state.sent[s.id] = { name: s.name, link: s.website || s.link, to: s.contact, at: new Date().toISOString() };
-  save(); $("compose").close(); render();
-});
-
-// ---------- Filters
-
-$("city").replaceChildren(...CITIES.map((c) => el("option", { value: c.id }, c.label)), el("option", { value: "any" }, "Anywhere"));
-$("kind").replaceChildren(el("option", { value: "any" }, "Any"), ...KINDS.map((k) => el("option", { value: k.id }, k.label)));
-for (const id of ["city", "kind"]) { $(id).value = state[id]; $(id).addEventListener("change", (e) => { state[id] = e.target.value; shown = PAGE; save(); render(); }); }
-for (const id of ["early", "visa"]) { $(id).checked = state[id]; $(id).addEventListener("change", (e) => { state[id] = e.target.checked; shown = PAGE; save(); render(); }); }
-for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => { tab = b.dataset.tab; shown = PAGE; render(); });
-$("more").addEventListener("click", () => { shown += PAGE; render(); });
+// Going back to a list returns to the same place in it.
+addEventListener("scroll", () => { if (last !== null && !/#(startup|write|start|change)/.test(last)) scrolls[last] = scrollY; }, { passive: true });
+history.scrollRestoration = "manual";
+addEventListener("hashchange", render);
+render();
 
 try {
   const res = await fetch("/api/startups");
   if (!res.ok) throw new Error(String(res.status));
   const data = await res.json();
   startups = [...data.yc, ...data.hn];
-  hasRaises = data.raises.length > 0;
   raises = joinRaises(startups, data.raises);
-  if (data.updated) $("updated").textContent = `Updated ${day(data.updated)}.`;
+  loaded = true;
   render();
 } catch (err) {
   console.error(err);
-  render();
-  $("list").replaceChildren(el("p", { class: "empty" }, "The list didn't load. Reload to try again."));
+  if (state.ready) view.replaceChildren(empty("The list didn't load.", button("Try again", () => location.reload(), "main")));
 }
