@@ -56,7 +56,7 @@ const facts = (s, n) => el("ul", { class: "facts" },
 function logo(s) {
   const letter = () => el("span", { class: "logo", "aria-hidden": "true" }, (s.name.match(/[\p{L}\d]/u)?.[0] ?? "?").toUpperCase());
   if (!s.logo) return letter();
-  return el("img", { class: "logo", src: `/logo/${s.id}`, alt: "", width: 48, height: 48, loading: "lazy", onerror: (e) => e.target.replaceWith(letter()) });
+  return el("img", { class: "logo", src: `/logo/${s.id}`, alt: "", width: 40, height: 40, loading: "lazy", onerror: (e) => e.target.replaceWith(letter()) });
 }
 
 const backers = (s, most) => {
@@ -81,17 +81,19 @@ function more(rows, make) {
 
 // ---------- Choosing
 
-/** A dropdown that reads as its own question, and stands out once it's been used. */
+/** A menu that shows its answer as plain words. The phone's own picker opens on tap. */
 function choose(label, key, options, then) {
-  const box = el("select", { "aria-label": label, class: "choice", onchange: (e) => {
+  const words = el("span", { "aria-hidden": "true" });
+  const box = el("select", { "aria-label": label, onchange: (e) => {
     state[key] = e.target.value === "yes" ? true : e.target.value === "no" ? false : e.target.value;
     save(); mark(); then();
   } }, options.map(([id, text]) => el("option", { value: id }, text)));
+  const pick = el("span", { class: "pick" }, words, box);
   box.value = typeof state[key] === "boolean" ? (state[key] ? "yes" : "no") : state[key];
   if (box.selectedIndex < 0) { state[key] = options[0][0]; box.selectedIndex = 0; }
-  const mark = () => box.classList.toggle("set", box.selectedIndex > 0);
+  const mark = () => { words.textContent = box.selectedOptions[0].textContent; pick.classList.toggle("set", box.selectedIndex > 0); };
   mark();
-  return box;
+  return pick;
 }
 
 const cityChoice = (then) => choose("Where", "city", [["any", "Any city"], ...CITIES.map((c) => [c.id, c.label])], then);
@@ -150,89 +152,98 @@ function resumeBox(then) {
   const text = el("textarea", { rows: 7, id: "paste-text", "aria-label": "Your resume as text", placeholder: "Paste your resume here" });
   const paste = el("div", { hidden: true }, text, button("Use this", () => use(text.value), "wide"));
   return el("div", { class: "resume" }, file, label,
-    button("Paste it instead", () => { paste.hidden = !paste.hidden; if (!paste.hidden) text.focus(); }, "wide"), paste, error,
+    textButton("Paste it instead", () => { paste.hidden = !paste.hidden; if (!paste.hidden) text.focus(); }), paste, error,
     el("p", { class: "note" }, "Your resume is read on this device and never uploaded."));
 }
 
 // ---------- Lists
 
-function saveButton(s) {
+function saveButton(s, labelled) {
   const on = Boolean(state.saved[s.id]);
   return el("button", { type: "button", class: "save", "aria-pressed": String(on), "aria-label": `Save ${s.name}`, onclick: (e) => {
     if (state.saved[s.id]) delete state.saved[s.id]; else state.saved[s.id] = new Date().toISOString();
     save(); drawNav();
-    e.currentTarget.replaceWith(saveButton(s));
-  } }, icon("saved", on), on ? "Saved" : "Save");
+    const next = saveButton(s, labelled);
+    e.currentTarget.replaceWith(next);
+    next.focus({ preventScroll: true });
+  } }, icon("saved", on), labelled && (on ? "Saved" : "Save"));
 }
 
+/** One startup in a list. Tapping it opens the startup. */
 function card({ startup: s, jobs, bars: n }) {
   const e = state.sent[s.id];
-  return el("article", { class: "card" },
-    el("a", { class: "open", href: `#startup/${s.id}` },
-      el("div", { class: "head" }, logo(s), el("div", {}, el("h2", {}, s.name), s.investors.length > 0 && el("small", {}, `Backed by ${backers(s, 2)}`))),
-      el("p", {}, s.what),
-      facts(s, n),
-      jobs.length > 0 ? el("p", { class: "hiring" }, el("b", {}, "Hiring: "), jobs[0].title, jobs.length > 1 && ` and ${jobs.length - 1} more`)
-        : s.hiring && el("p", { class: "hiring" }, el("b", {}, "Hiring"), ", see their page for roles")),
-    el("div", { class: "row" },
-      e ? el("a", { class: "button", href: "#sent" }, `Sent ${day(e.at)}`) : el("a", { class: "button main", href: `#write/${s.id}` }, "Write to them"),
-      saveButton(s)));
+  const hiring = jobs.length > 0 ? (jobs.length > 1 ? `${jobs.length} jobs, including ${jobs[0].title}` : `Hiring: ${jobs[0].title}`) : s.hiring && "Hiring, roles are on their page";
+  return el("article", { class: "item" },
+    el("a", { class: "open", href: `#startup/${s.id}` }, logo(s), el("div", {},
+      el("h2", {}, s.name),
+      el("p", { class: "what" }, s.what),
+      hiring && el("small", { class: "hiring" }, hiring),
+      el("ul", { class: "facts" },
+        n > 0 && el("li", {}, bars(n), FIT[n]),
+        s.investors.length > 0 && el("li", {}, `Backed by ${backers(s, 2)}`),
+        e && el("li", { class: "yes" }, `Emailed ${day(e.at)}`)))),
+    saveButton(s));
 }
 
 function home() {
-  const results = el("div", { class: "stack" });
+  const results = el("div", { class: "list" });
   const panel = el("div", { hidden: true });
-  const cv = el("button", { type: "button", class: "button main", "aria-expanded": "false", onclick: () => toggle(panel.hidden) });
+  const cv = el("button", { type: "button", "aria-expanded": "false", onclick: () => toggle(panel.hidden) });
 
   const draw = () => {
     const rows = match(startups, want()).filter((r) => !state.hidden[r.startup.id]);
     const gone = Object.keys(state.hidden).length;
     results.replaceChildren(...[
-      el("p", { role: "status" }, el("b", {}, plural(rows.length, "startup")), active().length > 0 && ", best fit first"),
+      el("p", { class: "note count", role: "status" }, plural(rows.length, "startup"), active().length > 0 && ", best fit first"),
       rows.length === 0 && empty("Nothing fits all of that. Try changing one of the menus above."),
       rows.slice(0, shown).map(card), more(rows, card),
       gone > 0 && textButton(`Bring back ${plural(gone, "hidden startup")}`, () => { state.hidden = {}; save(); draw(); }),
       footer()].flat(2).filter(Boolean));
-    cv.textContent = state.skills.length ? plural(active().length, "skill") : "Add resume";
-    cv.classList.toggle("main", state.skills.length === 0);
-    cv.classList.toggle("set", state.skills.length > 0);
+    label();
+  };
+  // The resume is the one thing to do here, until it's been added.
+  const label = () => {
+    const has = state.skills.length > 0;
+    cv.textContent = !panel.hidden ? "Close" : has ? `${plural(active().length, "skill")} from your resume` : "Add your resume to sort by fit";
+    cv.className = has || !panel.hidden ? "link" : "button main wide";
   };
   const redraw = () => { shown = PAGE; draw(); };
   const toggle = (open) => {
     panel.hidden = !open;
     cv.setAttribute("aria-expanded", String(open));
+    label();
     panel.replaceChildren(...(open ? [resumePanel((again) => { redraw(); toggle(Boolean(again)); }, redraw)] : []));
   };
   draw();
   return [
-    el("header", {}, el("img", { src: "/favicon.svg", alt: "", width: 44, height: 44 }),
-      el("div", {}, el("h1", { tabindex: -1 }, "Email a Startup"), el("p", {}, "Find funded startups that fit your resume and draft an email. You send it yourself."))),
-    el("div", { class: "filters" }, filters(redraw), cv),
-    panel, results];
+    ...page("Email a Startup", el("p", {}, "Pick a funded startup and get a draft to send yourself.")),
+    el("div", { class: "filters" }, filters(redraw)),
+    el("div", {}, cv, panel), results];
 }
 
 function raiseCard(r) {
-  return el("article", { class: "card" },
-    el("div", { class: "head" }, logo(r), el("h2", {}, r.name), el("b", { class: "money" }, money(r.amount))),
-    el("p", {}, [r.place, r.field, day(r.date)].filter(Boolean).join(", ")),
-    r.people.length > 0 && el("p", {}, el("b", {}, "Run by "), r.people.map((p, i) => [i ? " and " : "", out(linkedin(`${p} ${r.name.replace(/,? (inc|corp|co)\.?$/i, "")}`), {}, p)])),
-    el("div", { class: "links" }, out(search(`${r.name} startup ${r.place}`), {}, "Search for them"), out(r.link, {}, "SEC filing")));
+  return el("article", { class: "item" },
+    el("div", { class: "row between" }, el("h2", { class: "grow" }, r.name), out(r.link, { class: "amount", "aria-label": `${money(r.amount)}, see the SEC filing` }, money(r.amount))),
+    el("p", { class: "note" }, [r.place, r.field, day(r.date)].filter(Boolean).join(", ")),
+    el("div", { class: "links" }, r.people.length > 0 && el("span", {}, "Run by"),
+      r.people.map((p) => out(linkedin(`${p} ${r.name.replace(/,? (inc|corp|co)\.?$/i, "")}`), {}, p)),
+      out(search(`${r.name} startup ${r.place}`), {}, "Look them up")));
 }
 
 function raised() {
   const near = raises.filter((r) => ["any", "remote"].includes(state.city) || r.cities.includes(state.city));
-  const city = CITIES.find((c) => c.id === state.city && c.id !== "remote");
-  return [...page("Just raised"), cityChoice(() => { shown = PAGE; render(); }),
-    el("p", {}, `Raises${city ? ` in ${city.label}` : ""} from the last four months of SEC filings. Many of these haven't posted jobs yet.`),
-    near.length ? near.slice(0, shown).map(raiseCard) : empty(raises.length ? "None in this city right now." : "The first filings are still being read. Check back tomorrow."),
-    more(near, raiseCard)];
+  return [...page("Just raised", el("p", {}, "From SEC filings in the last four months. Many haven't posted jobs yet.")),
+    el("div", { class: "filters" }, cityChoice(() => { shown = PAGE; render(); })),
+    el("div", { class: "list" },
+      near.length ? near.slice(0, shown).map(raiseCard) : empty(raises.length ? "None in this city right now." : "The first filings are still being read. Check back tomorrow."),
+      more(near, raiseCard))];
 }
 
 function savedList() {
   const all = match(startups, { skills: active(), city: "any", kind: "any" });
   const rows = Object.entries(state.saved).sort((a, b) => b[1].localeCompare(a[1]))
     .map(([id]) => all.find((r) => r.startup.id === id) ?? (find(id) && { startup: find(id), jobs: [], shared: [], bars: 0 })).filter(Boolean);
-  return [...page("Saved"), rows.length ? rows.map(card) : empty("Save a startup to come back to it later.", button("Find startups", () => go(""), "main"))];
+  return [...page("Saved"), rows.length ? el("div", { class: "list" }, rows.map(card)) : empty("Save a startup to come back to it later.", button("Find startups", () => go(""), "main"))];
 }
 
 function sentCard([id, e]) {
@@ -244,10 +255,10 @@ function sentCard([id, e]) {
   const next = new Date(due.getTime() + DAY).toISOString().slice(0, 10).replace(/-/g, "");
   const calendar = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`Follow up with ${e.name}`)}&dates=${date}/${next}`;
   const stage = e.replied ? 3 : e.followed ? 2 : 1;
-  return el("article", { class: "card" },
+  return el("article", { class: "item" },
     el("h2", {}, e.name),
     el("ol", { class: "track" }, ["Sent", "Followed up", "Replied"].map((t, i) => el("li", { class: i === stage - 1 || i === 0 || (i === 1 && e.followed) ? "done" : "" }, t))),
-    el("p", {}, e.replied ? "They wrote back. Nice." : e.followed ? "You've done your part. Move on to the next one." : late ? el("b", { class: "due" }, "Time to follow up, just once.") : `Sent ${day(e.at)}. If it's quiet, follow up ${day(due)}.`),
+    el("p", {}, e.replied ? "They replied." : e.followed ? "Followed up. No need to write again." : late ? el("b", { class: "due" }, "Time to follow up once.") : `Sent ${day(e.at)}. Follow up ${day(due)} if they haven't replied.`),
     !e.replied && el("div", { class: "row" },
       late && out(gmailLink(e.to, `Re: ${e.subject ?? e.name}`, text), { class: "button main", onclick: () => set({ followed: true }) }, "Write follow-up"),
       button("They replied", () => set({ replied: true })),
@@ -257,7 +268,7 @@ function sentCard([id, e]) {
 
 function sentList() {
   const rows = Object.entries(state.sent).sort((a, b) => isDue(b[1]) - isDue(a[1]) || b[1].at.localeCompare(a[1].at));
-  return [...page("Sent"), rows.length ? rows.map(sentCard) : empty("Emails you send show up here, with a day to follow up.", button("Find startups", () => go(""), "main"))];
+  return [...page("Sent"), rows.length ? el("div", { class: "list" }, rows.map(sentCard)) : empty("Emails you send show up here, with a day to follow up.", button("Find startups", () => go(""), "main"))];
 }
 
 // ---------- One startup
@@ -266,22 +277,30 @@ const rowFor = (s) => match([s, ...startups.filter((o) => o !== s)], want()).fin
   ?? match(startups, { skills: active(), city: "any", kind: "any" }).find((r) => r.startup === s)
   ?? { startup: s, jobs: s.jobs.map((j) => ({ ...j, shared: [] })), shared: [], bars: 0 };
 
+/** The first few jobs, with the rest behind a tap. */
+function jobList(jobs) {
+  const row = (j) => el("li", {}, out(j.url, {}, j.title, j.place && el("small", {}, j.place)));
+  const list = el("ul", { class: "jobs" }, jobs.slice(0, 5).map(row));
+  const rest = textButton(`Show ${jobs.length - 5} more`, () => { list.append(...jobs.slice(5).map(row)); rest.remove(); });
+  return [list, jobs.length > 5 && rest];
+}
+
 function company(id) {
   const s = find(id);
   if (!s) return [back(), empty("That startup isn't on the list any more.")];
   const { jobs, shared, bars: n } = rowFor(s);
   const home = s.website && web(s.website) ? new URL(s.website).host.replace(/^www\./, "") : "";
-  return [back(), el("div", { class: "head" }, logo(s), el("h1", { tabindex: -1 }, s.name)), el("p", { class: "lead" }, s.what), facts(s, n),
+  return [back(), el("div", { class: "head" }, logo(s), el("h1", { tabindex: -1 }, s.name)), el("p", {}, s.what), facts(s, n),
     el("div", { class: "links" }, home && out(s.website, {}, home), out(s.link, {}, { yc: "Y Combinator page", hn: "Hacker News post", vc: "All their jobs" }[s.source]), s.raised && out(s.raised.link, {}, "SEC filing")),
     s.investors.length > 0 && el("p", {}, el("b", {}, "Backed by "), s.investors.join(", ")),
     s.visa === "yes" && el("p", { class: "yes" }, "Says it sponsors visas"),
     s.visa === "no" && el("p", { class: "due" }, "A job post rules out visa sponsorship"),
-    shared.length > 0 && [el("h2", {}, "Why you fit"), el("p", {}, `You both have ${shared.slice(0, 8).join(", ")}.`)],
+    shared.length > 0 && el("p", {}, el("b", {}, "Skills in common "), shared.slice(0, 8).join(", ")),
     el("h2", {}, "Open jobs"),
-    jobs.length ? el("ul", { class: "jobs" }, jobs.slice(0, 15).map((j) => el("li", {}, out(j.url, {}, j.title), j.place && el("small", {}, j.place))))
+    jobs.length ? jobList(jobs)
       : el("p", {}, s.hiring ? ["They say they're hiring, but we couldn't read the roles. ", out(s.link, {}, "Check their page"), "."] : "None found. You can still introduce yourself."),
     textButton("Not for me, hide it", () => { state.hidden[s.id] = 1; delete state.saved[s.id]; save(); go(""); }),
-    el("div", { class: "bar row" }, el("a", { class: "button main grow", href: `#write/${s.id}` }, state.sent[s.id] ? "Write again" : "Write to them"), saveButton(s))];
+    el("div", { class: "bar row" }, el("a", { class: "button main grow", href: `#write/${s.id}` }, state.sent[s.id] ? "Draft another email" : "Draft an email"), saveButton(s, true))];
 }
 
 // ---------- Writing
@@ -294,14 +313,14 @@ function write(id) {
   let why = "";
   let edited = false;
 
-  const field = (key, label, hint, props = {}) => el("label", {}, label, el("input", { type: "text", autocomplete: "off", id: key, placeholder: hint, value: key === "why" ? "" : state.me[key] ?? "", ...props, oninput: (e) => {
+  const field = (key, label, hint, props = {}) => el("label", { class: "field" }, label, el("input", { type: "text", autocomplete: "off", id: key, placeholder: hint, value: key === "why" ? "" : state.me[key] ?? "", ...props, oninput: (e) => {
     if (key === "why") why = e.target.value; else { state.me[key] = e.target.value; save(); }
     update();
   } }));
 
   const job = el("select", { id: "job", onchange: () => update() }, jobs.slice(0, 12).map((j, i) => el("option", { value: i }, j.title)), el("option", { value: -1 }, "No job in particular"));
   const subject = el("input", { type: "text", id: "subject", autocomplete: "off", oninput: () => { edited = true; update(); } });
-  const body = el("textarea", { id: "body", rows: 13, oninput: () => { edited = true; update(); } });
+  const body = el("textarea", { id: "body", rows: 13, "aria-label": "Message", oninput: () => { edited = true; update(); } });
   const count = el("span", { class: "note" });
   const missing = el("p", { class: "missing", role: "status" });
   const again = textButton("Undo my edits", () => { edited = false; update(); });
@@ -311,18 +330,21 @@ function write(id) {
     if (blocked()) return;
     try { await navigator.clipboard.writeText(body.value); copy.textContent = "Copied"; } catch { body.select(); copy.textContent = "Copy it by hand, it's selected"; }
     asked();
-  } }, "Copy the message");
+  } }, "Copy message");
   const did = el("div", { class: "did", hidden: true }, el("b", {}, "Did you send it?"), el("div", { class: "row" },
     button("Yes, I sent it", () => {
       state.sent[s.id] = { name: s.name, to: s.contact, subject: subject.value, job: jobs[Number(job.value)]?.title ?? null, at: new Date().toISOString() };
       save(); go("sent");
-    }, "main"), button("Not yet", () => { did.hidden = true; })));
+    }), button("Not yet", () => { did.hidden = true; })));
   const asked = () => { did.hidden = false; did.scrollIntoView({ block: "nearest" }); };
   const blocked = () => {
     if (!unfinished(body.value)) return false;
     (["why", "who", "proud"].map((k) => document.getElementById(k)).find((i) => !i.value.trim()) ?? body).focus();
     return true;
   };
+
+  // The message box is as tall as the message, so nothing hides below its edge.
+  const fit = () => requestAnimationFrame(() => { body.style.height = "auto"; body.style.height = `${body.scrollHeight + 2}px`; });
 
   function update() {
     if (!edited) {
@@ -331,11 +353,12 @@ function write(id) {
       subject.value = d.subject;
       body.value = d.body;
     }
+    fit();
     const n = words(body.value);
     count.textContent = `${plural(n, "word")}${n > 120 ? ", aim for under 120" : ""}`;
     again.hidden = !edited;
     const blank = unfinished(body.value);
-    missing.textContent = blank ? "Fill in the blanks in [brackets] first, then you can send it." : "";
+    missing.textContent = blank ? "Fill in the parts in [brackets] before you send it." : "";
     missing.hidden = !blank;
     gmail.href = gmailLink(s.contact, subject.value, body.value);
     mail.href = mailLink(s.contact, subject.value, body.value);
@@ -343,31 +366,31 @@ function write(id) {
   }
 
   const known = state.me.name && state.me.who && state.me.proud;
-  const you = el("details", { open: !known }, el("summary", {}, "About you", el("small", {}, "Saved on this device for next time")),
+  const you = el("details", { open: !known }, el("summary", {}, "About you (saved on this device)"),
     field("name", "Your name", "", { autocomplete: "name" }),
     field("who", "Who you are", "I'm a CS student graduating in April"),
     field("proud", "Your project closest to theirs", "I built a..."),
     field("link", "Your site, GitHub or LinkedIn", "https://", { type: "url", autocomplete: "url" }));
 
-  const nodes = [back(), ...page(`Write to ${s.name}`),
-    el("section", {}, el("h2", {}, el("i", {}, "1"), "Why them"),
-      field("why", "What caught your eye?", "I tried your demo and..."),
-      el("p", { class: "note" }, "One real detail beats any template. ", out(s.website || s.link, {}, "Take a look at their site"), " first."),
-      jobs.length > 0 && el("label", {}, "Which job?", job)),
-    el("section", {}, el("h2", {}, el("i", {}, "2"), "Why you"), you),
-    el("section", {}, el("h2", {}, el("i", {}, "3"), "Read it over"),
-      el("label", {}, "Subject", subject), el("label", {}, "Message", body),
-      el("div", { class: "row between" }, count, again)),
-    el("section", {}, el("h2", {}, el("i", {}, "4"), "Send it yourself"),
-      missing,
-      s.contact
-        ? [el("p", {}, "Goes to ", el("b", {}, s.contact), ", which they posted for applicants. You press send."), gmail, mail, copy]
-        : [el("p", {}, "They haven't posted an email address. Copy your message, then send it one of these ways:"), copy,
-          el("ul", { class: "ways" },
-            el("li", {}, out(linkedin(`founder ${s.name}`), {}, "Message a founder on LinkedIn")),
-            el("li", {}, out(site, {}, jobs[0]?.url ? "Apply through the job post" : "Use the form on their site")),
-            s.source !== "vc" && el("li", {}, out(s.link, {}, s.source === "yc" ? "See who the founders are on YC" : "Reply on Hacker News")))],
-      did)];
+  const nodes = [back(), ...page(`Email ${s.name}`),
+    field("why", "What caught your eye?", "I tried your demo and..."),
+    el("p", { class: "note" }, "Be specific. ", out(s.website || s.link, {}, "Look at their site"), " first."),
+    jobs.length > 0 && el("label", { class: "field" }, "Which job?", job),
+    you,
+    el("div", { class: "mail" },
+      s.contact && el("p", {}, el("span", {}, "To"), el("b", {}, s.contact)),
+      el("label", {}, el("span", {}, "Subject"), subject),
+      body),
+    el("div", { class: "row between" }, count, again),
+    missing,
+    s.contact
+      ? el("div", {}, gmail, mail, copy)
+      : [copy, el("p", {}, "They haven't posted an email address. Paste your message in one of these:"),
+        el("ul", { class: "ways" },
+          el("li", {}, out(linkedin(`founder ${s.name}`), {}, "Message a founder on LinkedIn")),
+          el("li", {}, out(site, {}, jobs[0]?.url ? "Apply through the job post" : "Use the form on their site")),
+          s.source !== "vc" && el("li", {}, out(s.link, {}, s.source === "yc" ? "See who the founders are on YC" : "Reply on Hacker News")))],
+    did];
   update();
   return nodes;
 }
